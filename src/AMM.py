@@ -4,6 +4,7 @@ import subprocess
 import time
 import shutil
 import csv
+import re
 from tkinter import *
 from tkinter import filedialog
 from tkinter import ttk
@@ -17,7 +18,7 @@ def initExtConfig():
     """Ensure ExtMap.cfg exists with default mappings if not already present."""
     if not os.path.isfile(extConfigFile):
         with open(extConfigFile, 'w') as f:
-            f.write(".udk=.upk\n.dll=.dll\n.cs=.cs\n")
+            f.write(DEFAULT_EXT_MAP)
 
 def getMappedOutputExt(in_ext):
     """Reads ExtMap.cfg and returns the corresponding output extension, defaulting to .upk"""
@@ -35,19 +36,97 @@ def getMappedOutputExt(in_ext):
     
     return mapping.get(in_ext.lower(), ".upk")
 
+DEFAULT_EXT_MAP = ".udk=.upk\n.dll=.dll\n.cs=.cs\n"
+extEditor = None
+
+def validateExtMap(text):
+    """Returns a list of error messages for lines that aren't '.in=.out', blank, or # comments."""
+    errors = []
+    for n, line in enumerate(text.split("\n"), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.count("=") != 1:
+            errors.append(f"Line {n}: '{line}' should look like .udk=.upk")
+            continue
+        k, v = [x.strip() for x in line.split("=")]
+        for ext in (k, v):
+            if not re.fullmatch(r"\.[A-Za-z0-9_]+", ext):
+                errors.append(f"Line {n}: '{ext}' isn't a valid extension (use a dot plus letters/numbers, e.g. .upk)")
+    return errors
+
 def editExtConfig():
-    """Opens ExtMap.cfg in the system's default text editor."""
+    """Opens a window for editing ExtMap.cfg."""
+    global extEditor
+    if extEditor is not None and extEditor.winfo_exists():
+        extEditor.lift()
+        extEditor.focus_force()
+        return
+
     initExtConfig()
-    path = os.path.abspath(extConfigFile)
     try:
-        if sys.platform.startswith('win'):
-            os.startfile(path)
-        elif sys.platform == 'darwin':
-            subprocess.Popen(['open', path])
-        else:
-            subprocess.Popen(['xdg-open', path])
+        with open(extConfigFile, 'r') as f:
+            contents = f.read()
     except Exception as e:
-        print("Error opening extension config:", e)
+        contents = DEFAULT_EXT_MAP
+        print("Error reading extension config:", e)
+
+    win = Toplevel(root)
+    extEditor = win
+    win.title("Edit Extensions CFG")
+    win.geometry('420x380')
+    win.transient(root)
+    try:
+        win.iconbitmap(root.iconbitmap())
+    except Exception:
+        pass
+
+    Label(win, text="One mapping per line:  input extension = output extension",
+          font=('Segoe UI Semibold', 9)).pack(anchor=W, padx=10, pady=(10, 0))
+    Label(win, text="Example:  .udk=.upk      Lines starting with # are ignored.",
+          font=('Segoe UI', 9), fg="grey35").pack(anchor=W, padx=10, pady=(0, 5))
+
+    editor = ScrolledText(win, width=40, height=12, fg="blue", bg="white", wrap=NONE, undo=True)
+    editor.insert("1.0", contents)
+    editor.pack(fill=BOTH, expand=True, padx=10)
+    editor.focus_set()
+
+    status = Label(win, text="", fg="red", font=('Segoe UI', 9), anchor=W, justify=LEFT, wraplength=390)
+    status.pack(fill=X, padx=10, pady=(5, 0))
+
+    def save():
+        text = editor.get("1.0", 'end-1c').strip() + "\n"
+        errors = validateExtMap(text)
+        if errors:
+            status.config(text="\n".join(errors[:3]) + ("\n..." if len(errors) > 3 else ""), fg="red")
+            return
+        try:
+            with open(extConfigFile, 'w') as f:
+                f.write(text)
+        except Exception as e:
+            status.config(text=f"Could not save: {e}", fg="red")
+            return
+        close()
+
+    def resetDefaults():
+        editor.delete("1.0", END)
+        editor.insert("1.0", DEFAULT_EXT_MAP)
+        status.config(text="Defaults restored. Click Save to keep them.", fg="grey35")
+
+    def close():
+        global extEditor
+        extEditor = None
+        win.destroy()
+
+    btns = Frame(win)
+    btns.pack(fill=X, padx=10, pady=10)
+    Button(btns, text="Save", width=12, bg="lime green", font=('Segoe UI Semibold', 9), command=save).pack(side=LEFT)
+    Button(btns, text="Cancel", width=12, font=('Segoe UI Semibold', 9), command=close).pack(side=LEFT, padx=(10, 0))
+    Button(btns, text="Reset Defaults", width=14, font=('Segoe UI Semibold', 9), command=resetDefaults).pack(side=RIGHT)
+
+    win.protocol("WM_DELETE_WINDOW", close)
+    win.bind("<Control-s>", lambda e: save())
+    win.bind("<Escape>", lambda e: close())
 
 def getSourcePaths():
     raw_text = srcFile.get("1.0", 'end-1c').strip()
