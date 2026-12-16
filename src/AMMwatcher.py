@@ -92,7 +92,7 @@ def read_ext_map():
     except FileNotFoundError:
         pass
     except Exception as e:
-        print('Error reading extension config:', e)
+        print('Error reading file types (ExtMap.cfg):', e)
     return mapping
 
 

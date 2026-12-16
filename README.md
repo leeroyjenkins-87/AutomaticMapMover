@@ -6,7 +6,7 @@ Originally built as the Rocket League Automatic Map Mover; now it works for any 
 <br>
 LeeroyJenkins0G's Active Modification Monitor: <br>
   • Watches one or more source files and copies them to the destination folder on every save <br>
-  • Renames using the extension map (Menu → Edit Extensions CFG), e.g. `.udk=.upk` <br>
+  • Renames file types on copy (Edit File Types), e.g. `.udk` → `.upk` <br>
   • Keeps the newest copy under the real name and numbers older copies (Map.upk.1, Map.upk.2, ...) <br>
   • Optional extensions under Menu → Extensions: <br>
   &nbsp;&nbsp;– <b>Rocket League (BakkesMod AutoLoad)</b>: auto-loads the map of your choice into Rocket League every time it's copied <br>
@@ -22,7 +22,7 @@ How to install (no Python needed): <br>
 How to use: <br>
   • Select your "Source File(s)" <br>
   • Select a "Destination Folder" <br>
-  • (Optional) Click "Edit Extensions CFG" to change which output extension each file type gets (one `.in=.out` per line, e.g. `.udk=.upk`; types not listed keep their extension) <br>
+  • (Optional) Click "Edit File Types" to change which output extension each file type gets (one `.in=.out` per line, e.g. `.udk=.upk`; types not listed keep their extension) <br>
   • (Optional) Turn on extensions under Menu → Extensions <br>
   • Hit "Run". Progress shows in the Log panel. <br>
 <br>

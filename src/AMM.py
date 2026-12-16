@@ -93,11 +93,11 @@ def editExtConfig():
             contents = f.read()
     except Exception as e:
         contents = DEFAULT_EXT_MAP
-        log(f"Error reading extension config: {e}")
+        log(f"Error reading file types (ExtMap.cfg): {e}")
 
     win = Toplevel(root)
     extEditor = win
-    win.title("Edit Extensions CFG")
+    win.title("Edit File Types")
     win.geometry('420x380')
     win.transient(root)
     setIcon(win)
@@ -414,7 +414,7 @@ def onClose():
         watcherStop.set()
     root.destroy()
 
-# Initialize extension configuration file on startup
+# Create the file types config (cfg/ExtMap.cfg) on startup if missing
 initExtConfig()
 
 # CREATE ROOT WINDOW
@@ -441,14 +441,14 @@ dest = Label(root, text="Destination Folder:", font=('Segoe UI Semibold', 9))
 destFile = Label(root, text=DEST_PLACEHOLDER, width=110, height=1, fg="blue", bg="white", anchor="w")
 destExplore = Button(root, text="Browse Folders", font=('Segoe UI Semibold', 9), command=browseFolders)
 
-editExt = Button(root, text="Edit Extensions CFG", font=('Segoe UI Semibold', 9), command=editExtConfig)
+editExt = Button(root, text="Edit File Types", font=('Segoe UI Semibold', 9), command=editExtConfig)
 
 # Menu > Extensions: switch optional extensions on/off
 menuBar = Menu(root)
 mainMenu = Menu(menuBar, tearoff=0)
 extMenu = Menu(mainMenu, tearoff=0)
 mainMenu.add_cascade(label="Extensions", menu=extMenu)
-mainMenu.add_command(label="Edit Extensions CFG...", command=lambda: editExtConfig())
+mainMenu.add_command(label="Edit File Types...", command=lambda: editExtConfig())
 mainMenu.add_separator()
 mainMenu.add_command(label="Exit", command=lambda: onClose())
 menuBar.add_cascade(label="Menu", menu=mainMenu)
