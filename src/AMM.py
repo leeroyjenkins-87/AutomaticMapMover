@@ -3,6 +3,7 @@ import sys
 import re
 import queue
 import threading
+import time
 from tkinter import *
 from tkinter import filedialog
 from tkinter import ttk
@@ -245,9 +246,47 @@ logQueue = queue.Queue()
 watcherThread = None
 watcherStop = None
 
+# Log colors (dark console theme): (tag, color, bold?)
+LOG_COLORS = {
+    'time':    ('#6e7681', False),
+    'text':    ('#d4d4d4', False),
+    'info':    ('#58a6ff', False),   # blue: start/stop/monitoring
+    'banner':  ('#58a6ff', True),
+    'changed': ('#f2cc60', False),   # yellow: file changed
+    'copied':  ('#56d364', False),   # green: copied
+    'backup':  ('#bc8cff', False),   # purple: backups
+    'load':    ('#39c5cf', True),    # cyan: map loaded
+    'rcon':    ('#39c5cf', False),
+    'warn':    ('#ffa657', False),   # orange: warnings / skipped
+    'error':   ('#ff6b6b', True),    # red: errors / failures
+}
+
+def logTag(line):
+    """Picks a color tag for a log line from its wording."""
+    l = line.lower()
+    if line.startswith('#'):
+        return 'banner'
+    if any(w in l for w in ('error', 'failed', 'denied', 'not found', 'could not', 'must be open', 'needs the')):
+        return 'error'
+    if l.startswith(('skipped', 'warning')) or 'skipped' in l:
+        return 'warn'
+    if l.startswith('workshop map loaded'):
+        return 'load'
+    if l.startswith(('rcon', 'autoload')):
+        return 'rcon'
+    if l.startswith('file changed'):
+        return 'changed'
+    if l.startswith('created backup'):
+        return 'backup'
+    if l.startswith('copied'):
+        return 'copied'
+    if any(w in l for w in ('started', 'stopped', 'monitoring', 'ready')):
+        return 'info'
+    return 'text'
+
 def log(msg=''):
     """Thread-safe: queue a line for the log panel (and the console, if there is one)."""
-    logQueue.put(str(msg))
+    logQueue.put((time.strftime('%H:%M:%S'), str(msg)))
     try:
         print(msg)
     except Exception:
@@ -263,7 +302,13 @@ def pumpLog():
             break
     if lines:
         logBox.config(state=NORMAL)
-        logBox.insert(END, "\n".join(lines) + "\n")
+        for stamp, msg in lines:
+            for line in msg.split("\n"):
+                if line.strip():
+                    logBox.insert(END, stamp + "  ", 'time')
+                    logBox.insert(END, line + "\n", logTag(line))
+                else:
+                    logBox.insert(END, "\n")
         # keep the log from growing forever
         extra = int(logBox.index('end-1c').split('.')[0]) - 1000
         if extra > 0:
@@ -365,7 +410,11 @@ runScript =Button(buttFrame, text="Run", width=15, bg="lime green", font=('Segoe
 stopScript = Button(buttFrame, text="Stop", width=15, bg="red", font=('Segoe UI Semibold', 9), relief=SUNKEN, state=DISABLED, command=stopThis)
 
 logLabel = Label(root, text="Log:", font=('Segoe UI Semibold', 9))
-logBox = ScrolledText(root, width=110, height=10, bg="grey97", fg="black", wrap=WORD, state=DISABLED, font=('Consolas', 9))
+logBox = ScrolledText(root, width=110, height=10, bg="#0d1117", fg="#d4d4d4", wrap=WORD, state=DISABLED,
+                      font=('Consolas', 9), relief=FLAT, padx=6, pady=4, insertbackground="#d4d4d4",
+                      selectbackground="#264f78")
+for _tag, (_color, _bold) in LOG_COLORS.items():
+    logBox.tag_configure(_tag, foreground=_color, font=('Consolas', 9, 'bold') if _bold else ('Consolas', 9))
 
 savedAutoload = None
 
