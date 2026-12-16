@@ -1,14 +1,20 @@
 import os
 import sys
-import subprocess
-import time
-import shutil
-import csv
 import re
+import queue
+import threading
 from tkinter import *
 from tkinter import filedialog
 from tkinter import ttk
 from tkinter.scrolledtext import ScrolledText
+
+# Keep cfg/ next to AMM.exe (or AMM.py), no matter where AMM was launched from
+APP_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, 'frozen', False) else __file__))
+os.chdir(APP_DIR)
+if APP_DIR not in sys.path:
+    sys.path.insert(0, APP_DIR)
+
+import AMMwatcher
 
 os.makedirs('cfg', exist_ok=True)
 configFile = 'cfg/AMMconfig.csv'
@@ -32,7 +38,7 @@ def getMappedOutputExt(in_ext):
                     k, v = line.split("=", 1)
                     mapping[k.strip().lower()] = v.strip()
     except Exception as e:
-        print("Error reading extension config:", e)
+        log(f"Error reading extension config: {e}")
     
     return mapping.get(in_ext.lower(), ".upk")
 
@@ -69,7 +75,7 @@ def editExtConfig():
             contents = f.read()
     except Exception as e:
         contents = DEFAULT_EXT_MAP
-        print("Error reading extension config:", e)
+        log(f"Error reading extension config: {e}")
 
     win = Toplevel(root)
     extEditor = win
@@ -234,7 +240,48 @@ def createConfig():
     with open(configFile, 'w') as f:
         f.writelines(readTemp)
 
+# ---------- WATCHER (runs inside AMM on a background thread) ----------
+logQueue = queue.Queue()
+watcherThread = None
+watcherStop = None
+
+def log(msg=''):
+    """Thread-safe: queue a line for the log panel (and the console, if there is one)."""
+    logQueue.put(str(msg))
+    try:
+        print(msg)
+    except Exception:
+        pass
+
+def pumpLog():
+    """Moves queued log lines into the log panel; runs every 100 ms on the GUI thread."""
+    lines = []
+    while True:
+        try:
+            lines.append(logQueue.get_nowait())
+        except queue.Empty:
+            break
+    if lines:
+        logBox.config(state=NORMAL)
+        logBox.insert(END, "\n".join(lines) + "\n")
+        # keep the log from growing forever
+        extra = int(logBox.index('end-1c').split('.')[0]) - 1000
+        if extra > 0:
+            logBox.delete("1.0", f"{extra}.0")
+        logBox.see(END)
+        logBox.config(state=DISABLED)
+    if watcherThread is not None and not watcherThread.is_alive() and runScript["state"] == 'disabled':
+        stopThis()  # watcher ended on its own (e.g. bad config)
+    root.after(100, pumpLog)
+
+def runWatcher(stop_event):
+    try:
+        AMMwatcher.watch(stop_event, log)
+    except Exception as e:
+        log(f"Watcher stopped with an error: {e}")
+
 def runThis():
+    global watcherThread, watcherStop
     runScript.config(relief=SUNKEN, state=DISABLED)
     srcExplore.config(relief=SUNKEN, state=DISABLED)
     destExplore.config(relief=SUNKEN, state=DISABLED)
@@ -247,21 +294,13 @@ def runThis():
     stopScript.config(relief=RAISED, state=NORMAL)
   
     createConfig()
-    
-    # Running from source (python AMM.py) uses AMMwatcher.py; the built AMM.exe uses AMMwatcher.exe
-    watcher_exe = os.path.abspath('subprocess/AMMwatcher.exe')
-    watcher_py = os.path.abspath('subprocess/AMMwatcher.py')
-    frozen = getattr(sys, 'frozen', False)
-    if not frozen and os.path.exists(watcher_py):
-        p = subprocess.Popen([sys.executable, watcher_py])
-        root.setvar(name="runPID", value=p.pid)
-    elif os.path.exists(watcher_exe):
-        p = subprocess.Popen(watcher_exe, shell=True)
-        root.setvar(name="runPID", value=p.pid)
-    else:
-        print("Warning: Watcher not found.")
+
+    watcherStop = threading.Event()
+    watcherThread = threading.Thread(target=runWatcher, args=(watcherStop,), daemon=True)
+    watcherThread.start()
 
 def stopThis():
+    global watcherThread
     runScript.config(relief=RAISED, state=NORMAL)
     srcExplore.config(relief=RAISED, state=NORMAL)
     destExplore.config(relief=RAISED, state=NORMAL)
@@ -272,15 +311,17 @@ def stopThis():
     autoLoad.config(state=NORMAL)
     stopScript.config(relief=SUNKEN, state=DISABLED)
     updateAutoloadState()
-    
-    print('\nStopping Monitoring Processes...')
-    pid = root.getvar(name="runPID")
-    if pid:
-        try:
-            subprocess.Popen(f"TASKKILL /F /PID {pid} /T", shell=True)
-        except Exception as e:
-            print(e)
-    print('\nMonitoring Has Been Stopped.\n')
+
+    if watcherStop is not None:
+        watcherStop.set()
+    if watcherThread is not None:
+        watcherThread = None
+        log('Monitoring Has Been Stopped.\n')
+
+def onClose():
+    if watcherStop is not None:
+        watcherStop.set()
+    root.destroy()
 
 # Initialize extension configuration file on startup
 initExtConfig()
@@ -288,7 +329,12 @@ initExtConfig()
 # CREATE ROOT WINDOW
 root = Tk()
 root.title("LeeroyJenkins0G's Automatic Map Mover")
-root.geometry('940x425')
+root.geometry('940x600')
+root.minsize(940, 600)
+try:
+    root.iconbitmap(os.path.join(getattr(sys, '_MEIPASS', APP_DIR), 'amm.ico'))
+except Exception:
+    pass
 
 # VARIABLES FOR GUI
 src = Label(root, text="Source File(s):", font=('Segoe UI Semibold', 9))
@@ -318,7 +364,8 @@ buttFrame = Frame(root)
 runScript =Button(buttFrame, text="Run", width=15, bg="lime green", font=('Segoe UI Semibold', 9), command=runThis)
 stopScript = Button(buttFrame, text="Stop", width=15, bg="red", font=('Segoe UI Semibold', 9), relief=SUNKEN, state=DISABLED, command=stopThis)
 
-runPID = StringVar(root, name="runPID")
+logLabel = Label(root, text="Log:", font=('Segoe UI Semibold', 9))
+logBox = ScrolledText(root, width=110, height=10, bg="grey97", fg="black", wrap=WORD, state=DISABLED, font=('Consolas', 9))
 
 savedAutoload = None
 
@@ -345,7 +392,7 @@ if os.path.isfile(configFile):
         if len(line) > 4 and line[4].startswith("AutoLoad File:"):
             savedAutoload = line[4].replace("AutoLoad File:", "", 1).strip()
     except Exception as e:
-        print("Error reading config:", e)
+        log(f"Error reading config: {e}")
 
 # PLACE OBJECTS IN WINDOW
 src.grid(column=1, row=1, sticky=W, pady=(15, 0), padx=(10, 5))
@@ -369,4 +416,12 @@ buttFrame.grid(column=1, row=7, sticky=W, padx=10, pady=0)
 runScript.pack(side=LEFT)
 stopScript.pack(side=RIGHT)
 
+logLabel.grid(column=1, row=8, sticky=W, padx=10, pady=(15, 0))
+logBox.grid(column=1, row=9, columnspan=2, sticky=NSEW, padx=10, pady=(0, 10))
+root.grid_rowconfigure(9, weight=1)
+root.grid_columnconfigure(1, weight=1)
+
+root.protocol("WM_DELETE_WINDOW", onClose)
+log("Ready. Select source file(s) and a destination folder, then hit Run.")
+root.after(100, pumpLog)
 root.mainloop()

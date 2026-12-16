@@ -1,6 +1,7 @@
 import os
 import time
 import shutil
+import threading
 
 import AMMrcon
 
@@ -65,7 +66,7 @@ def autoload_target(cfg):
     return dest_path_for(src, cfg, read_ext_map())
 
 
-def backup_existing(dest_path):
+def backup_existing(dest_path, log=print):
     """Renames the current copy to the next free numbered backup (file.upk.1, file.upk.2, ...)."""
     if not os.path.exists(dest_path):
         return
@@ -74,23 +75,23 @@ def backup_existing(dest_path):
         counter += 1
     backup = f'{dest_path}.{counter}'
     shutil.move(dest_path, backup)
-    print(f'Created Backup: {os.path.basename(backup)}')
+    log(f'Created Backup: {os.path.basename(backup)}')
 
 
-def copy_source(src, dest_path):
+def copy_source(src, dest_path, log=print):
     """Copies src to dest_path, keeping the newest copy under the real name. Returns True if copied."""
     if os.path.abspath(src) == os.path.abspath(dest_path):
-        print(f'Skipped {os.path.basename(src)}: source and destination are the same file.')
+        log(f'Skipped {os.path.basename(src)}: source and destination are the same file.')
         return False
     try:
-        backup_existing(dest_path)
+        backup_existing(dest_path, log)
         shutil.copyfile(src, dest_path)
-        print(f'Copied: {os.path.basename(src)} -> {dest_path}')
+        log(f'Copied: {os.path.basename(src)} -> {dest_path}')
         return True
     except PermissionError:
-        print(f'Permission denied copying {os.path.basename(src)} (is the file in use?)')
+        log(f'Permission denied copying {os.path.basename(src)} (is the file in use?)')
     except Exception as e:
-        print(f'Error copying {os.path.basename(src)}: {e}')
+        log(f'Error copying {os.path.basename(src)}: {e}')
     return False
 
 
@@ -99,38 +100,41 @@ def is_autoload_source(src, cfg):
     return bool(target) and os.path.normcase(os.path.abspath(src)) == os.path.normcase(os.path.abspath(target))
 
 
-def sync(src, cfg, ext_map):
-    if copy_source(src, dest_path_for(src, cfg, ext_map)) and cfg['autoload'] and is_autoload_source(src, cfg):
-        AMMrcon.loadMap(autoload_target(cfg))
+def sync(src, cfg, ext_map, log=print):
+    if copy_source(src, dest_path_for(src, cfg, ext_map), log) and cfg['autoload'] and is_autoload_source(src, cfg):
+        AMMrcon.loadMap(autoload_target(cfg), log)
 
 
-def watch():
-    print('AMMwatcher started...')
+def watch(stop_event=None, log=print):
+    """Copies the configured sources until stop_event is set (or forever if None)."""
+    if stop_event is None:
+        stop_event = threading.Event()
+    log('AMMwatcher started...')
     cfg = read_config()
 
     if not cfg['sources'] or not cfg['dest']:
-        print('Error: Source files or destination folder not configured properly.')
+        log('Error: Source files or destination folder not configured properly.')
         return
 
     os.makedirs(cfg['dest'], exist_ok=True)
     if cfg['autoload']:
-        print(f"AutoLoad: {os.path.basename(cfg['autoload_file'] or cfg['sources'][0])}")
+        log(f"AutoLoad: {os.path.basename(cfg['autoload_file'] or cfg['sources'][0])}")
 
     mod_times = {}
     ext_map = read_ext_map()
     for src in cfg['sources']:
         if os.path.exists(src):
             mod_times[src] = os.path.getmtime(src)
-            sync(src, cfg, ext_map)
+            sync(src, cfg, ext_map, log)
         else:
             mod_times[src] = 0
-            print(f'Source file not found: {src}')
+            log(f'Source file not found: {src}')
 
-    print('\n#########################################################')
-    print('#               Monitoring For Changes...               #')
-    print('#########################################################\n')
+    log('\n#########################################################')
+    log('#               Monitoring For Changes...               #')
+    log('#########################################################\n')
 
-    while True:
+    while not stop_event.is_set():
         try:
             new_cfg = read_config()
             if new_cfg['sources'] and new_cfg['dest']:
@@ -144,13 +148,13 @@ def watch():
                     current_mtime = os.path.getmtime(src)
                     if current_mtime != mod_times.get(src):
                         mod_times[src] = current_mtime
-                        print('File Changed.')
-                        sync(src, cfg, ext_map)
+                        log('File Changed.')
+                        sync(src, cfg, ext_map, log)
 
-            time.sleep(1)
+            stop_event.wait(1)
         except Exception as e:
-            print(f'Error during watch loop: {e}')
-            time.sleep(1)
+            log(f'Error during watch loop: {e}')
+            stop_event.wait(1)
 
 
 if __name__ == '__main__':

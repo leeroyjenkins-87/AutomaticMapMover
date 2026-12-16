@@ -1,7 +1,7 @@
 """BakkesMod RCON helper for AMM.
 
-Imported by AMMwatcher.py to auto-load a map into Rocket League.
-Can also be run on its own to load the currently selected AutoLoad map once.
+Used by AMMwatcher.py to auto-load a map into Rocket League.
+Run it on its own (python AMMrcon.py, from the AMM folder) to load the selected AutoLoad map once.
 """
 import os
 import asyncio
@@ -24,7 +24,7 @@ def bakkesmodFolder():
     return (appdata + '/bakkesmod/bakkesmod').replace('\\', '/')
 
 
-def ensureRconAllowed(folder):
+def ensureRconAllowed(folder, log=print):
     """Adds load_workshop to BakkesMod's allowed RCON commands if it isn't there yet."""
     path = folder + RCON_COMMANDS_CFG
     try:
@@ -33,13 +33,13 @@ def ensureRconAllowed(folder):
             with open(path, 'r') as f:
                 existing = f.read()
         if RCON_CMD in existing.split():
-            print('RCON "{}" Already Enabled'.format(RCON_CMD))
+            log('RCON "{}" Already Enabled'.format(RCON_CMD))
         else:
             with open(path, 'a') as f:
                 f.write('\n' + RCON_CMD)
-            print('RCON "{}" Added To Config'.format(RCON_CMD))
+            log('RCON "{}" Added To Config'.format(RCON_CMD))
     except Exception as e:
-        print('Could not update BakkesMod RCON commands: {}'.format(e))
+        log('Could not update BakkesMod RCON commands: {}'.format(e))
 
 
 def fetchPassword(folder):
@@ -65,23 +65,23 @@ async def _sendLoad(map_file, password):
         await ws.send('{} "{}"'.format(RCON_CMD, map_file))
 
 
-def loadMap(map_file):
+def loadMap(map_file, log=print):
     """Tells Rocket League (through BakkesMod) to load map_file. Returns True on success."""
     if websockets is None:
-        print('AutoLoad needs the "websockets" package (pip install websockets).')
+        log('AutoLoad needs the "websockets" package (pip install websockets).')
         return False
     folder = bakkesmodFolder()
     if not folder or not os.path.isdir(folder):
-        print('BakkesMod folder not found, AutoLoad skipped.')
+        log('BakkesMod folder not found, AutoLoad skipped.')
         return False
     try:
-        ensureRconAllowed(folder)
+        ensureRconAllowed(folder, log)
         asyncio.run(_sendLoad(map_file, fetchPassword(folder)))
-        print('Workshop Map Loaded: ' + map_file + '\n')
+        log('Workshop Map Loaded: ' + map_file + '\n')
         return True
     except Exception as e:
-        print('MAP LOADING FAILED!!! ({})'.format(e))
-        print('ROCKET LEAGUE (WITH BAKKESMOD) MUST BE OPEN TO LOAD MAP.\n')
+        log('MAP LOADING FAILED!!! ({})'.format(e))
+        log('ROCKET LEAGUE (WITH BAKKESMOD) MUST BE OPEN TO LOAD MAP.\n')
         return False
 
 
