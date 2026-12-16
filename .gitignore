@@ -1,0 +1,7 @@
+dist/
+build/
+__pycache__/
+*.spec
+# Settings AMM creates when it runs
+src/cfg/
+cfg/
