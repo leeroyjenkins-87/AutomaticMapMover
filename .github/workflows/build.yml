@@ -27,7 +27,8 @@ jobs:
         working-directory: src
         run: >
           pyinstaller AMM.py --onefile --windowed --name AMM
-          --icon amm.ico --add-data "amm.ico;."
+          --icon "${{ github.workspace }}/src/amm.ico"
+          --add-data "${{ github.workspace }}/src/amm.ico;."
           --collect-submodules websockets
           --distpath ../dist --workpath ../build --specpath ../build
 
