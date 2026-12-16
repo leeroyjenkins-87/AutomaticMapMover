@@ -6,201 +6,240 @@ import shutil
 import csv
 from tkinter import *
 from tkinter import filedialog
+from tkinter.scrolledtext import ScrolledText
 
+os.makedirs('cfg', exist_ok=True)
 configFile = 'cfg/AMMconfig.csv'
+extConfigFile = 'cfg/ExtMap.cfg'
+
+def initExtConfig():
+    """Ensure ExtMap.cfg exists with default mappings if not already present."""
+    if not os.path.isfile(extConfigFile):
+        with open(extConfigFile, 'w') as f:
+            f.write(".udk=.upk\n.dll=.dll\n.cs=.cs\n")
+
+def getMappedOutputExt(in_ext):
+    """Reads ExtMap.cfg and returns the corresponding output extension, defaulting to .upk"""
+    initExtConfig()
+    mapping = {}
+    try:
+        with open(extConfigFile, 'r') as f:
+            for line in f:
+                line = line.strip()
+                if "=" in line and not line.startswith("#"):
+                    k, v = line.split("=", 1)
+                    mapping[k.strip().lower()] = v.strip()
+    except Exception as e:
+        print("Error reading extension config:", e)
+    
+    return mapping.get(in_ext.lower(), ".upk")
+
+def editExtConfig():
+    """Opens ExtMap.cfg in the system's default text editor."""
+    initExtConfig()
+    path = os.path.abspath(extConfigFile)
+    try:
+        if sys.platform.startswith('win'):
+            os.startfile(path)
+        elif sys.platform == 'darwin':
+            subprocess.Popen(['open', path])
+        else:
+            subprocess.Popen(['xdg-open', path])
+    except Exception as e:
+        print("Error opening extension config:", e)
+
+def getSourcePaths():
+    raw_text = srcFile.get("1.0", 'end-1c').strip()
+    return [p.strip() for p in raw_text.replace("\n", ";").split(";") if p.strip() and "Select Source File" not in p]
 
 def browseFiles():
-
     if runScript["state"] == 'disabled':
         stopThis()
 
-    tempSrc = srcFile.cget("text")
-
-    if tempSrc == "Select a File":
+    current_text = srcFile.get("1.0", 'end-1c').strip()
+    if "Select Source File..." in current_text or not current_text:
         srcInitDir = "/"
     else:
-        tempStr = tempSrc.split("/")
-        srcInitDir = tempSrc.rstrip(str("/" + tempStr[-1]))
+        first_path = current_text.split("\n")[0].split(";")[0].strip()
+        if os.path.exists(first_path):
+            srcInitDir = os.path.dirname(first_path)
+        else:
+            srcInitDir = "/"
         
-    
-    filename = filedialog.askopenfilename(initialdir = srcInitDir, title = "Select a File", filetypes = (("Map files", "*.udk*"), ("all files", "*.*")))
+    filenames = filedialog.askopenfilenames(initialdir=srcInitDir, title="Select Map File(s)", filetypes=(("Map/Code files", "*.udk;*.upk;*.dll;*.cs"), ("all files", "*.*")))
 
-    # CHANGE LABEL CONTENTS
-    srcFile.configure(text= filename)
-    
-    inExtText.config(state=NORMAL)
-    inExtText.delete("1.0", END)
-    tempExt1 = filename.split(".")
-    inExtText.insert(END, str('.' + tempExt1[1]))
-    inExtText.config(state=DISABLED)
+    if filenames:
+        srcFile.config(state=NORMAL)
+        srcFile.delete("1.0", END)
+        
+        file_block = "\n".join(filenames)
+        srcFile.insert("1.0", file_block)
+        srcFile.tag_add("left", "1.0", "end")
+        
+        srcFile.config(state=DISABLED)
 
 def browseFolders():
-
     if runScript["state"] == 'disabled':
         stopThis()
 
     tempDest = destFile.cget("text")
-
-    if tempDest == "Select a Folder":
+    if tempDest == "Select Destination Folder.." or not destDest:
         initDir = "/"
     else:
-        initDir = tempDest
+        initDir = destDest
     
-    foldername = filedialog.askdirectory(initialdir = initDir, title = "Select a Folder")
-          
-    # CHANGE LABEL CONTENTS
-    destFile.configure(text= foldername)
+    foldername = filedialog.askdirectory(initialdir=initDir, title="Select a Folder")
+    if foldername:
+        destFile.configure(text=foldername)
 
 def createConfig():
+    path_list = getSourcePaths()
+    file_str = ";".join(path_list)
+
+    # Output extension comes from ExtMap.cfg, based on the first source file's extension
+    out_ext = ".upk"
+    if path_list:
+        in_ext = os.path.splitext(path_list[0])[1]
+        if in_ext:
+            out_ext = getMappedOutputExt(in_ext)
 
     readTemp = ''
-
-    tempList = [srcFile.cget("text"), 
-                destFile.cget("text"), 
-                str("Output Extension: " + extText.get("1.0",'end-1c')),
-                str("AutoLoad: " + autoVar.get())]
-                
+    tempList = [
+        file_str, 
+        destFile.cget("text"), 
+        str("Output Extension: " + out_ext),
+        str("AutoLoad: " + autoVar.get())
+    ]
+    
     for temp in tempList:
         readTemp += temp + "\n"
 
     readTemp = readTemp.rstrip('\n')
 
-    f = open(configFile, 'w')
-    f.writelines(readTemp)
-    f.close()
+    os.makedirs(os.path.dirname(configFile), exist_ok=True)
+    with open(configFile, 'w') as f:
+        f.writelines(readTemp)
 
 def runThis():
-
-    runScript.config(relief=SUNKEN)
-    runScript.config(state=DISABLED)
+    runScript.config(relief=SUNKEN, state=DISABLED)
+    srcExplore.config(relief=SUNKEN, state=DISABLED)
+    destExplore.config(relief=SUNKEN, state=DISABLED)
     
-    srcExplore.config(relief=SUNKEN)
-    srcExplore.config(state=DISABLED)
-    
-    destExplore.config(relief=SUNKEN)
-    destExplore.config(state=DISABLED)
-    
-    extText.config(state=DISABLED)
-    extText['bg'] = 'grey91'
-    extText['fg'] = 'black'
+    srcFile.config(state=DISABLED)
+    srcFile['bg'] = 'grey91'
     
     autoLoad.config(state=DISABLED)
-    
-    stopScript.config(relief=RAISED)
-    stopScript.config(state=NORMAL)
+    stopScript.config(relief=RAISED, state=NORMAL)
   
     createConfig()
     
-    p = subprocess.Popen(str(os.path.abspath(os.getcwd())).replace('\\', '/') + '/subprocess/AMMwatcher.exe', shell=True)
-    root.setvar(name ="runPID", value = p.pid)
+    watcher_path = os.path.abspath('subprocess/AMMwatcher.exe')
+    if os.path.exists(watcher_path):
+        p = subprocess.Popen(watcher_path, shell=True)
+        root.setvar(name="runPID", value=p.pid)
+    else:
+        py_watcher = os.path.abspath('AMMwatcher.py')
+        if os.path.exists(py_watcher):
+            p = subprocess.Popen([sys.executable, py_watcher], shell=True)
+            root.setvar(name="runPID", value=p.pid)
+        else:
+            print(f"Warning: Watcher not found.")
 
 def stopThis():
-
-    runScript.config(relief=RAISED)
-    runScript.config(state=NORMAL)
-
-    srcExplore.config(relief=RAISED)
-    srcExplore.config(state=NORMAL)
+    runScript.config(relief=RAISED, state=NORMAL)
+    srcExplore.config(relief=RAISED, state=NORMAL)
+    destExplore.config(relief=RAISED, state=NORMAL)
     
-    destExplore.config(relief=RAISED)
-    destExplore.config(state=NORMAL)
-    
-    extText.config(state=NORMAL)
-    extText['bg'] = 'white'
-    extText['fg'] = 'blue'
+    srcFile.config(state=DISABLED)
+    srcFile['bg'] = 'white'
     
     autoLoad.config(state=NORMAL)
-    
-    stopScript.config(relief=SUNKEN)
-    stopScript.config(state=DISABLED)
+    stopScript.config(relief=SUNKEN, state=DISABLED)
     
     print('\nStopping Monitoring Processes...')
-    
-    subprocess.Popen("TASKKILL /F /PID {pid} /T".format(pid=root.getvar(name ="runPID")))
-    
+    pid = root.getvar(name="runPID")
+    if pid:
+        try:
+            subprocess.Popen(f"TASKKILL /F /PID {pid} /T", shell=True)
+        except Exception as e:
+            print(e)
     print('\nMonitoring Has Been Stopped.\n')
-    
-    
-############################################################################################################
-#          CREATE ROOT WINDOW
-############################################################################################################
-root = Tk()
- 
-# WINDOW TITLE
-root.title("LeeroyJenkins0G's Automatic Map Mover")
 
-# SET WINDOW WIDTH X HEIGHT
-root.geometry('755x307')
+# Initialize extension configuration file on startup
+initExtConfig()
+
+# CREATE ROOT WINDOW
+root = Tk()
+root.title("LeeroyJenkins0G's Automatic Map Mover")
+root.geometry('940x410')
 
 # VARIABLES FOR GUI
-src = Label(root, text = "Source File:", font=('Segoe UI Semibold', 9))
-srcFile = Label(root, text = "Select Source File...", width = 90, height = 1, fg = "blue", bg = "white")
-srcExplore = Button(root, text = "Browse Files", font=('Segoe UI Semibold', 9), command = browseFiles)
+src = Label(root, text="Source File(s):", font=('Segoe UI Semibold', 9))
 
-dest = Label(root, text = "Destination Folder:", font=('Segoe UI Semibold', 9))
-destFile = Label(root, text = "Select Destination Folder..", width = 90, height = 1, fg = "blue", bg = "white")
-destExplore = Button(root, text = "Browse Folders", font=('Segoe UI Semibold', 9), command = browseFolders)
+# ScrolledText widget: width=99, height=10, wrap=NONE, left-justified
+srcFile = ScrolledText(root, width=99, height=10, fg="blue", bg="white", wrap=NONE, state=NORMAL)
+srcFile.tag_configure("left", justify='left')
 
-extFrame = Frame(root)
+srcFile.insert("1.0", "Select Source File...")
+srcFile.tag_add("left", "1.0", "end")
+srcFile.config(state=DISABLED)
 
-inLabel = Label(extFrame, text = "In Extension:", font=('Segoe UI Semibold', 9))
-inExtText = Text(extFrame, width = 20, height = 1, bg = "grey91", state=DISABLED)
+srcExplore = Button(root, text="Browse Files", font=('Segoe UI Semibold', 9), command=browseFiles)
 
-outLabel = Label(extFrame, text = "Out Extension:", font=('Segoe UI Semibold', 9), fg = "blue")
-extText = Text(extFrame, height = 1, width = 20, bg = "white")
+dest = Label(root, text="Destination Folder:", font=('Segoe UI Semibold', 9))
+destFile = Label(root, text="Select Destination Folder..", width=110, height=1, fg="blue", bg="white", anchor="w")
+destExplore = Button(root, text="Browse Folders", font=('Segoe UI Semibold', 9), command=browseFolders)
+
+editExt = Button(root, text="Edit Extensions CFG", font=('Segoe UI Semibold', 9), command=editExtConfig)
 
 autoVar = StringVar(root, value='False')
-autoLoad = Checkbutton(root, text='AutoLoad Map in Rocket League', font=('Segoe UI Semibold', 9), var = autoVar, onvalue = 'True', offvalue = 'False')
+autoLoad = Checkbutton(root, text='AutoLoad Map in Rocket League', font=('Segoe UI Semibold', 9), var=autoVar, onvalue='True', offvalue='False')
 
 buttFrame = Frame(root)
-runScript = Button(buttFrame, text = "Run", width = 15, bg = "lime green", font=('Segoe UI Semibold', 9), command = runThis)
-stopScript = Button(buttFrame, text = "Stop", width = 15, bg = "red", font=('Segoe UI Semibold', 9), relief=SUNKEN, state=DISABLED, command = stopThis)
+runScript =Button(buttFrame, text="Run", width=15, bg="lime green", font=('Segoe UI Semibold', 9), command=runThis)
+stopScript = Button(buttFrame, text="Stop", width=15, bg="red", font=('Segoe UI Semibold', 9), relief=SUNKEN, state=DISABLED, command=stopThis)
 
-runPID = StringVar(root, name ="runPID")
+runPID = StringVar(root, name="runPID")
 
 # CHECK IF CONFIG FILE EXISTS -> SET PRESETS
-if os.path.isfile(configFile) == True:
-    f = open(configFile, 'r')
-    templine = ''
-    for row in f:
-        templine += row
+if os.path.isfile(configFile):
+    try:
+        with open(configFile, 'r') as f:
+            templine = f.read()
 
-    line = templine.split("\n")
+        line = templine.split("\n")
 
-    srcFile.configure(text= line[0])
-    destFile.configure(text= line[1])
-    extText.insert(INSERT, line[2].lstrip("Output Extension: "))
-    tempExt = line[0].split(".")
-    inExtText.config(state=NORMAL)
-    inExtText.insert(INSERT, str('.' + tempExt[1]))
-    inExtText.config(state=DISABLED)
-    
-else:
-    extText.insert(INSERT, '.upk')
-
+        if len(line) > 0 and line[0]:
+            srcFile.config(state=NORMAL)
+            srcFile.delete("1.0", END)
+            formatted_paths = line[0].replace(";", "\n")
+            srcFile.insert("1.0", formatted_paths)
+            srcFile.tag_add("left", "1.0", "end")
+            srcFile.config(state=DISABLED)
+            
+        if len(line) > 1 and line[1]:
+            destFile.configure(text=line[1])
+        if len(line) > 3 and line[3]:
+            autoVar.set(line[3].replace("AutoLoad:", "").strip())
+    except Exception as e:
+        print("Error reading config:", e)
 
 # PLACE OBJECTS IN WINDOW
-src.grid(column = 1, row = 1, sticky=W, pady = (20, 0), padx = (10, 5))
-srcFile.grid(column = 1, row = 2, sticky=W, padx = (10, 5))
-srcExplore.grid(column = 2, row = 2, padx = (5, 10))
+src.grid(column=1, row=1, sticky=W, pady=(15, 0), padx=(10, 5))
+srcFile.grid(column=1, row=2, sticky=W, padx=(10, 5))
+srcExplore.srcExplore = srcExplore
+srcExplore.grid(column=2, row=2, padx=(5, 10), sticky=N)
 
-dest.grid(column = 1, row = 3, sticky=W, pady = (20, 0), padx = (10, 5))
-destFile.grid(column = 1, row = 4, sticky=W, padx = (10, 5))
-destExplore.grid(column = 2, row = 4, padx = (5, 10))
+dest.grid(column=1, row=3, sticky=W, pady=(15, 0), padx=(10, 5))
+destFile.grid(column=1, row=4, sticky=W, padx=(10, 5))
+destExplore.grid(column=2, row=4, padx=(5, 10))
 
-extFrame.grid(column = 1, row = 5, sticky=W, padx = 10, pady = 30)
+editExt.grid(column=1, row=5, sticky=W, padx=10, pady=20)
 
-inLabel.pack(side = LEFT, padx = (0, 10))
-inExtText.pack(side = LEFT, padx = (0, 10))
+autoLoad.grid(column=1, row=6, sticky=W, padx=(10, 10), pady=(0, 20))
 
-extText.pack(side = RIGHT)
-outLabel.pack(side = RIGHT, padx = (120, 10))
+buttFrame.grid(column=1, row=7, sticky=W, padx=10, pady=0)
+runScript.pack(side=LEFT)
+stopScript.pack(side=RIGHT)
 
-autoLoad.grid(column = 1, row = 6, sticky=W, padx = (10, 10), pady = (0, 30))
-
-buttFrame.grid(column = 1, row = 7, sticky=W, padx = 10, pady = 0)
-runScript.pack(side = LEFT)
-stopScript.pack(side = RIGHT)
-
-# EXECUTE TKINTER
 root.mainloop()

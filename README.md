@@ -6,7 +6,7 @@ Who's ready to have your mapmaking lives made easy with the new Automatic Map Mo
 LeeroyJenkins0G's Automatic Map Mover: <br>
   • Copies selected file on save <br>
   • Moves it to destination folder <br>
-  • Renames to selected extension <br>
+  • Renames using the extension map in cfg/ExtMap.cfg <br>
   • Creates backup folder <br>
   • Moves Overwritten file to backup folder <br>
   • Auto-Loads Map into Rocket League <br>
@@ -20,7 +20,7 @@ How to install: <br>
 How to use: <br>
   • Select Desired "Source File" <br>
   • Select Desired "Destination Folder" <br>
-  • Enter Desired "Out Extension" <br>
+  • (Optional) Click "Edit Extensions CFG" to change which output extension each input type gets (cfg/ExtMap.cfg, one `.in=.out` per line, e.g. `.udk=.upk`) <br>
   • Select/Deselect "AutoLoad Map in Rocket League" (only works if rocket league is open) <br>
   • Hit "Run" Button. <br>
   <br>

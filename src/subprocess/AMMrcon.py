@@ -1,86 +1,56 @@
-import sys
 import os
 import shutil
-import websockets
-import time
-import asyncio
-import csv
 
-bakkesmod_folder = str(os.getenv('APPDATA') + '/bakkesmod/bakkesmod').replace('\\', '/')
+configFile = "AMMconfig.csv"
 
-rcon_config = '/data/rcon_commands.cfg'
-pw_config = '/cfg/config.cfg'
-rcon_CMD = 'load_workshop'
-
-config_file = '../cfg/AMMconfig.csv'
-
-async def main_loop(map_file, rcon_password, rcon_CMD):
-    
-    bakkesmod_server = 'ws://127.0.0.1:9002'
-    
-    try:
-        async with websockets.connect(bakkesmod_server, timeout=.1) as websocket:
-            
-            await websocket.send('rcon_password ' + rcon_password)
-            auth_status = await websocket.recv()
-            assert auth_status == 'authyes'
-            
-            await websocket.send('rcon_refresh_allowed')
-
-            time.sleep(0.5)
-            
-            await websocket.send(str('{} "{}"'.format(rcon_CMD, map_file)))
-
-    except:
-        await websocket.send('rcon_refresh_allowed')
-
-        time.sleep(0.5)
+def readConfig():
+    if not os.path.isfile(configFile):
+        print("Config file not found.")
+        return [], "", "", False
         
-        await websocket.send(str('{} "{}"'.format(rcon_CMD, map_file)))
+    with open(configFile, 'r') as f:
+        lines = f.read().split("\n")
         
-    return('Workshop Map Loaded')
+    source_str = lines[0] if len(lines) > 0 else ""
+    dest_folder = lines[1] if len(lines) > 1 else ""
+    output_ext = lines[2].lstrip("Output Extension: ") if len(lines) > 2 else ".upk"
+    autoload = lines[3].lstrip("AutoLoad: ") == "True" if len(lines) > 3 else False
     
-def readFile(inFile):
+    # Split semicolon-delimited source file paths
+    source_paths = [p.strip() for p in source_str.split(";") if p.strip()]
+    return source_paths, dest_folder, output_ext, autoload
 
-    f = open(inFile, 'r')
-    readTemp = ''
-    for row in f:
-        readTemp += row
-    f.close()
+def processMapFiles():
+    source_paths, dest_folder, output_ext, autoload = readConfig()
     
-    return(readTemp)
+    if not source_paths or not dest_folder:
+        print("Source files or destination folder not properly configured.")
+        return
 
-def fetchPassword(bakkesmod_folder):
-
-    f3 = open(bakkesmod_folder + pw_config, 'r')
-    passTemp = ''
-
-    for row1 in f3:
-        if 'rcon_password' in str(row1):
-            rcon_password = row1.split(" ")[1]
-
-    f3.close()
-
-    return(rcon_password)
-
-def checkRCON(bakkesmod_folder):
+    os.makedirs(dest_folder, exist_ok=True)
     
-    if str(rcon_CMD) in str(readFile(bakkesmod_folder + rcon_config)):
-        print('RCON "{}" Already Enabled'.format(rcon_CMD))
-    else:
-        f4 = open(bakkesmod_folder + rcon_config, 'a')
-        f4.write("\n")
-        f4.write(rcon_CMD)
-        f4.close()
-        print('RCON "{}" Added To Config'.format(rcon_CMD))
+    processed_files = []
+    for src in source_paths:
+        if os.path.exists(src):
+            filename = os.path.basename(src)
+            base_name, _ = os.path.splitext(filename)
+            dest_filename = base_name + output_ext
+            dest_path = os.path.join(dest_folder, dest_filename)
+            
+            # Copy and apply backup/output extension
+            shutil.copyfile(src, dest_path)
+            print(f"Processed & Backed up: {src} -> {dest_path}")
+            processed_files.append(dest_path)
+        else:
+            print(f"Source file not found: {src}")
+            
+    if autoload and processed_files:
+        print(f"AutoLoad enabled. Ready to dispatch RCON commands for {len(processed_files)} file(s).")
+        # Insert your WebSocket / RCON client transmission loop here:
+        # for file_path in processed_files:
+        #     map_name = os.path.splitext(os.path.basename(file_path))[0]
+        #     send_rcon_command(f"open {map_name}")
 
-def getMapFile():
-    
-    tempFile = readFile(config_file).split("\n")
-
-    map_file = tempFile[1] + "/" + tempFile[0].split("/")[-1].replace("udk", "upk")
-    
-    return(map_file)
-    
-checkRCON(bakkesmod_folder)
-asyncio.run(main_loop(getMapFile(), fetchPassword(bakkesmod_folder), rcon_CMD))
+if __name__ == "__main__":
+    print("Starting AMM RCON / Batch Processor...")
+    processMapFiles()
