@@ -3,7 +3,7 @@ import time
 import shutil
 import threading
 
-import AMMrcon
+import extensions
 
 configFile = 'cfg/SaveData.cfg'
 oldConfigFile = 'cfg/AMMconfig.csv'   # pre-v2.0 format, converted automatically
@@ -11,7 +11,8 @@ extConfigFile = 'cfg/ExtMap.cfg'
 
 
 def empty_config():
-    return {'sources': [], 'dest': '', 'autoload': False, 'autoload_file': ''}
+    # settings: every Key=Value in SaveData.cfg (extensions keep their settings here)
+    return {'sources': [], 'dest': '', 'settings': {}}
 
 
 def write_config(cfg):
@@ -20,9 +21,13 @@ def write_config(cfg):
     lines = [
         'Input_Files=' + ';'.join(cfg['sources']),
         'Output_Folder=' + cfg['dest'],
-        'AutoLoad=' + ('True' if cfg['autoload'] else 'False'),
-        'AutoLoad_File=' + cfg['autoload_file'],
     ]
+    settings = cfg.get('settings', {})
+    # Extension on/off switches first, then each extension's own settings
+    keys = [k for k in settings if k not in ('Input_Files', 'Output_Folder')]
+    keys.sort(key=lambda k: not k.startswith('Extension_'))
+    for key in keys:
+        lines.append(f'{key}={settings[key]}')
     with open(configFile, 'w') as f:
         f.write('\n'.join(lines) + '\n')
 
@@ -38,9 +43,9 @@ def _read_old_config():
         cfg['dest'] = lines[1]
     for line in lines[2:]:
         if line.startswith('AutoLoad File:'):
-            cfg['autoload_file'] = line[len('AutoLoad File:'):].strip()
+            cfg['settings']['AutoLoad_File'] = line[len('AutoLoad File:'):].strip()
         elif line.startswith('AutoLoad:'):
-            cfg['autoload'] = line[len('AutoLoad:'):].strip() == 'True'
+            cfg['settings']['AutoLoad'] = line[len('AutoLoad:'):].strip()
     return cfg
 
 
@@ -57,7 +62,7 @@ def migrate_old_config(log=print):
 
 
 def read_config():
-    """Returns dict: sources, dest, autoload, autoload_file."""
+    """Returns dict: sources, dest, settings (all Key=Value pairs)."""
     cfg = empty_config()
     if not os.path.isfile(configFile):
         return cfg
@@ -66,15 +71,12 @@ def read_config():
             if '=' not in line or line.lstrip().startswith('#'):
                 continue
             key, value = line.split('=', 1)
-            key, value = key.strip().lower(), value.strip()
-            if key == 'input_files':
+            key, value = key.strip(), value.strip()
+            cfg['settings'][key] = value
+            if key.lower() == 'input_files':
                 cfg['sources'] = [s.strip() for s in value.split(';') if s.strip()]
-            elif key == 'output_folder':
+            elif key.lower() == 'output_folder':
                 cfg['dest'] = value
-            elif key == 'autoload':
-                cfg['autoload'] = value.lower() == 'true'
-            elif key == 'autoload_file':
-                cfg['autoload_file'] = value
     return cfg
 
 
@@ -99,16 +101,6 @@ def dest_path_for(src, cfg, ext_map):
     base_name, in_ext = os.path.splitext(os.path.basename(src))
     out_ext = ext_map.get(in_ext.lower(), in_ext)
     return os.path.join(cfg['dest'], base_name + out_ext).replace('\\', '/')
-
-
-def autoload_target(cfg):
-    """The copied file that should be loaded into Rocket League, or None."""
-    src = cfg['autoload_file']
-    if not src and cfg['sources']:
-        src = cfg['sources'][0]
-    if not src:
-        return None
-    return dest_path_for(src, cfg, read_ext_map())
 
 
 def backup_existing(dest_path, log=print):
@@ -140,21 +132,30 @@ def copy_source(src, dest_path, log=print):
     return False
 
 
-def is_autoload_source(src, cfg):
-    target = cfg['autoload_file'] or (cfg['sources'][0] if cfg['sources'] else '')
-    return bool(target) and os.path.normcase(os.path.abspath(src)) == os.path.normcase(os.path.abspath(target))
+def enabled_extensions(cfg):
+    return [ext for ext in extensions.ALL if ext.is_enabled(cfg['settings'])]
+
+
+def call_extensions(method, cfg, log, *args):
+    """Runs a hook on every switched-on extension; one failing extension doesn't stop the others."""
+    for ext in enabled_extensions(cfg):
+        try:
+            getattr(ext, method)(*args, cfg, log)
+        except Exception as e:
+            log(f'Error in {ext.name} extension: {e}')
 
 
 def sync(src, cfg, ext_map, log=print):
-    if copy_source(src, dest_path_for(src, cfg, ext_map), log) and cfg['autoload'] and is_autoload_source(src, cfg):
-        AMMrcon.loadMap(autoload_target(cfg), log)
+    dest = dest_path_for(src, cfg, ext_map)
+    if copy_source(src, dest, log):
+        call_extensions('on_copied', cfg, log, src, dest)
 
 
 def watch(stop_event=None, log=print):
     """Copies the configured sources until stop_event is set (or forever if None)."""
     if stop_event is None:
         stop_event = threading.Event()
-    log('AMMwatcher started...')
+    log('Active Modification Monitor started...')
     cfg = read_config()
 
     if not cfg['sources'] or not cfg['dest']:
@@ -162,8 +163,7 @@ def watch(stop_event=None, log=print):
         return
 
     os.makedirs(cfg['dest'], exist_ok=True)
-    if cfg['autoload']:
-        log(f"AutoLoad: {os.path.basename(cfg['autoload_file'] or cfg['sources'][0])}")
+    call_extensions('on_start', cfg, log)
 
     mod_times = {}
     ext_map = read_ext_map()

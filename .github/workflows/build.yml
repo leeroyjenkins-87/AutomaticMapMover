@@ -1,4 +1,4 @@
-name: Build AMM
+name: Build Active Modification Monitor
 
 on:
   push:
@@ -52,7 +52,7 @@ jobs:
           pyinstaller AMM.py --onedir --windowed --name AMM --icon amm.ico
           --add-data "amm.ico:." --add-data "amm.png:."
           --collect-submodules websockets
-          --osx-bundle-identifier com.leeroyjenkins.amm
+          --osx-bundle-identifier com.leeroyjenkins.activemodificationmonitor
           --distpath ../dist --workpath ../build
 
       - name: Package Windows

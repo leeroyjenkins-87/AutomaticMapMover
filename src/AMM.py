@@ -25,6 +25,10 @@ if APP_DIR not in sys.path:
     sys.path.insert(0, APP_DIR)
 
 import AMMwatcher
+import extensions
+
+APP_NAME = "Active Modification Monitor"
+FONT = ('Segoe UI Semibold', 9)
 
 def setIcon(window):
     """AMM icon on any window: .ico on Windows, .png on Linux/macOS."""
@@ -180,37 +184,52 @@ def getSourcePaths():
     raw_text = srcFile.get("1.0", 'end-1c').strip()
     return [p.strip() for p in raw_text.replace("\n", ";").split(";") if p.strip() and "Select Source File" not in p]
 
-autoloadPaths = []
+# ---------- EXTENSIONS (Menu > Extensions) ----------
+class AppAPI:
+    """What extensions can use from the main window."""
+    font = FONT
+    def get_sources(self):
+        return getSourcePaths()
+    def log(self, msg=''):
+        log(msg)
 
-def refreshAutoloadList(selected=None):
-    """Fills the AutoLoad dropdown with the current source files."""
-    global autoloadPaths
-    autoloadPaths = getSourcePaths()
-    names = [os.path.basename(p) for p in autoloadPaths]
-    # Show the full path when two sources share a file name
-    labels = [p if names.count(n) > 1 else n for p, n in zip(autoloadPaths, names)]
-    autoloadSelect['values'] = labels
+appAPI = AppAPI()
+extVars = {}       # ext.key -> BooleanVar (switched on?)
+extFrames = {}     # ext.key -> the extension's controls (or None)
+savedSettings = {} # every Key=Value from SaveData.cfg, so unknown keys are kept on save
 
-    if selected in autoloadPaths:
-        autoloadSelect.current(autoloadPaths.index(selected))
-    elif autoloadPaths:
-        autoloadSelect.current(0)
+def isRunning():
+    return str(runScript["state"]) == 'disabled'
+
+def showExtension(ext):
+    frame = extFrames.get(ext.key)
+    if frame is None:
+        return
+    if extVars[ext.key].get():
+        frame.pack(side=TOP, anchor=W, pady=(0, 10))
     else:
-        autoloadSelect.set('')
-    updateAutoloadState()
-
-def selectedAutoloadPath():
-    idx = autoloadSelect.current()
-    if 0 <= idx < len(autoloadPaths):
-        return autoloadPaths[idx]
-    return autoloadPaths[0] if autoloadPaths else ''
-
-def updateAutoloadState():
-    running = str(runScript["state"]) == 'disabled'
-    if autoVar.get() == 'True' and autoloadPaths and not running:
-        autoloadSelect.config(state='readonly')
+        frame.pack_forget()
+    # hide the whole extension area when nothing is in it
+    if any(extVars[e.key].get() and extFrames.get(e.key) is not None for e in extensions.ALL):
+        extArea.grid()
     else:
-        autoloadSelect.config(state='disabled')
+        extArea.grid_remove()
+
+def toggleExtension(ext):
+    showExtension(ext)
+    log(ext.description if extVars[ext.key].get() else f"{ext.name} extension off.")
+    createConfig()
+
+def notifySourcesChanged():
+    sources = getSourcePaths()
+    for ext in extensions.ALL:
+        ext.on_sources_changed(sources)
+
+def setExtensionsRunning(running):
+    for i, ext in enumerate(extensions.ALL):
+        if extFrames.get(ext.key) is not None:
+            ext.set_running(running)
+        extMenu.entryconfig(i, state=DISABLED if running else NORMAL)
 
 def browseFiles():
     if runScript["state"] == 'disabled':
@@ -237,7 +256,7 @@ def browseFiles():
         srcFile.tag_add("left", "1.0", "end")
         
         srcFile.config(state=DISABLED)
-        refreshAutoloadList(selectedAutoloadPath())
+        notifySourcesChanged()
 
 def browseFolders():
     if runScript["state"] == 'disabled':
@@ -257,11 +276,17 @@ def getDestFolder():
 
 def createConfig():
     """Saves the current settings to cfg/SaveData.cfg."""
+    settings = dict(savedSettings)
+    for ext in extensions.ALL:
+        settings[ext.enabled_setting()] = 'True' if extVars[ext.key].get() else 'False'
+        if extFrames.get(ext.key) is not None:
+            settings.update(ext.save_settings())
+    savedSettings.clear()
+    savedSettings.update(settings)
     AMMwatcher.write_config({
         'sources': getSourcePaths(),
         'dest': getDestFolder(),
-        'autoload': autoVar.get() == 'True',
-        'autoload_file': selectedAutoloadPath(),
+        'settings': settings,
     })
 
 # ---------- WATCHER (runs inside AMM on a background thread) ----------
@@ -303,7 +328,7 @@ def logTag(line):
         return 'backup'
     if l.startswith('copied'):
         return 'copied'
-    if any(w in l for w in ('started', 'stopped', 'monitoring', 'ready')):
+    if any(w in l for w in ('started', 'stopped', 'monitoring', 'ready', 'extension')):
         return 'info'
     return 'text'
 
@@ -357,9 +382,8 @@ def runThis():
     srcFile.config(state=DISABLED)
     srcFile['bg'] = 'grey91'
     
-    autoLoad.config(state=DISABLED)
-    autoloadSelect.config(state='disabled')
     stopScript.config(relief=RAISED, state=NORMAL)
+    setExtensionsRunning(True)
   
     createConfig()
 
@@ -376,9 +400,8 @@ def stopThis():
     srcFile.config(state=DISABLED)
     srcFile['bg'] = 'white'
     
-    autoLoad.config(state=NORMAL)
     stopScript.config(relief=SUNKEN, state=DISABLED)
-    updateAutoloadState()
+    setExtensionsRunning(False)
 
     if watcherStop is not None:
         watcherStop.set()
@@ -396,7 +419,7 @@ initExtConfig()
 
 # CREATE ROOT WINDOW
 root = Tk()
-root.title("LeeroyJenkins0G's Automatic Map Mover")
+root.title(f"LeeroyJenkins0G's {APP_NAME}")
 root.geometry('940x600')
 root.minsize(940, 600)
 setIcon(root)
@@ -420,10 +443,23 @@ destExplore = Button(root, text="Browse Folders", font=('Segoe UI Semibold', 9),
 
 editExt = Button(root, text="Edit Extensions CFG", font=('Segoe UI Semibold', 9), command=editExtConfig)
 
-autoVar = StringVar(root, value='False')
-autoFrame = Frame(root)
-autoLoad = Checkbutton(autoFrame, text='AutoLoad Map in Rocket League:', font=('Segoe UI Semibold', 9), var=autoVar, onvalue='True', offvalue='False', command=lambda: updateAutoloadState())
-autoloadSelect = ttk.Combobox(autoFrame, width=60, state='disabled')
+# Menu > Extensions: switch optional extensions on/off
+menuBar = Menu(root)
+mainMenu = Menu(menuBar, tearoff=0)
+extMenu = Menu(mainMenu, tearoff=0)
+mainMenu.add_cascade(label="Extensions", menu=extMenu)
+mainMenu.add_command(label="Edit Extensions CFG...", command=lambda: editExtConfig())
+mainMenu.add_separator()
+mainMenu.add_command(label="Exit", command=lambda: onClose())
+menuBar.add_cascade(label="Menu", menu=mainMenu)
+root.config(menu=menuBar)
+
+extArea = Frame(root)  # extensions that are switched on put their controls here
+for _ext in extensions.ALL:
+    extVars[_ext.key] = BooleanVar(root, value=False)
+    extFrames[_ext.key] = _ext.build_ui(extArea, appAPI)
+    extMenu.add_checkbutton(label=f"Enable {_ext.name}", variable=extVars[_ext.key],
+                            command=lambda e=_ext: toggleExtension(e))
 
 buttFrame = Frame(root)
 runScript =Button(buttFrame, text="Run", width=15, bg="lime green", font=('Segoe UI Semibold', 9), command=runThis)
@@ -435,8 +471,6 @@ logBox = ScrolledText(root, width=110, height=10, bg="#0d1117", fg="#d4d4d4", wr
                       selectbackground="#264f78")
 for _tag, (_color, _bold) in LOG_COLORS.items():
     logBox.tag_configure(_tag, foreground=_color, font=('Consolas', 9, 'bold') if _bold else ('Consolas', 9))
-
-savedAutoload = None
 
 # LOAD SAVED SETTINGS (cfg/SaveData.cfg; an old AMMconfig.csv is converted first)
 AMMwatcher.migrate_old_config(log)
@@ -450,8 +484,7 @@ try:
         srcFile.config(state=DISABLED)
     if saved['dest']:
         destFile.configure(text=saved['dest'])
-    autoVar.set('True' if saved['autoload'] else 'False')
-    savedAutoload = saved['autoload_file'] or None
+    savedSettings.update(saved['settings'])
 except Exception as e:
     log(f"Error reading saved settings: {e}")
 
@@ -465,13 +498,17 @@ dest.grid(column=1, row=3, sticky=W, pady=(15, 0), padx=(10, 5))
 destFile.grid(column=1, row=4, sticky=W, padx=(10, 5))
 destExplore.grid(column=2, row=4, padx=(5, 10))
 
-editExt.grid(column=1, row=5, sticky=W, padx=10, pady=20)
+editExt.grid(column=1, row=5, sticky=W, padx=10, pady=(20, 15))
 
-autoFrame.grid(column=1, row=6, sticky=W, padx=(10, 10), pady=(0, 20))
-autoLoad.pack(side=LEFT)
-autoloadSelect.pack(side=LEFT, padx=(5, 0))
-
-refreshAutoloadList(savedAutoload)
+extArea.grid(column=1, row=6, sticky=W, padx=(10, 10), pady=(0, 10))
+for _ext in extensions.ALL:
+    extVars[_ext.key].set(_ext.is_enabled(savedSettings))
+    if extFrames.get(_ext.key) is not None:
+        try:
+            _ext.load_settings(savedSettings)
+        except Exception as e:
+            log(f"Error loading {_ext.name} settings: {e}")
+    showExtension(_ext)
 
 buttFrame.grid(column=1, row=7, sticky=W, padx=10, pady=0)
 runScript.pack(side=LEFT)
