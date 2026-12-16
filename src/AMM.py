@@ -17,6 +17,8 @@ if APP_DIR not in sys.path:
 
 import AMMwatcher
 
+ICON_PATH = os.path.join(getattr(sys, '_MEIPASS', APP_DIR), 'amm.ico')
+
 os.makedirs('cfg', exist_ok=True)
 configFile = 'cfg/AMMconfig.csv'
 extConfigFile = 'cfg/ExtMap.cfg'
@@ -42,6 +44,15 @@ def getMappedOutputExt(in_ext):
         log(f"Error reading extension config: {e}")
     
     return mapping.get(in_ext.lower(), ".upk")
+
+# Extension editor colors (same dark theme as the log): tag -> (color, font style)
+EXT_EDITOR_COLORS = {
+    'inExt':   ('#79c0ff', 'bold'),    # input extension: blue
+    'equals':  ('#6e7681', ''),        # = : grey
+    'outExt':  ('#56d364', 'bold'),    # output extension: green
+    'comment': ('#6e7681', 'italic'),  # # comment: grey italic
+    'bad':     ('#ff6b6b', ''),        # line that won't save: red
+}
 
 DEFAULT_EXT_MAP = ".udk=.upk\n.dll=.dll\n.cs=.cs\n"
 extEditor = None
@@ -84,7 +95,7 @@ def editExtConfig():
     win.geometry('420x380')
     win.transient(root)
     try:
-        win.iconbitmap(root.iconbitmap())
+        win.iconbitmap(ICON_PATH)
     except Exception:
         pass
 
@@ -93,10 +104,39 @@ def editExtConfig():
     Label(win, text="Example:  .udk=.upk      Lines starting with # are ignored.",
           font=('Segoe UI', 9), fg="grey35").pack(anchor=W, padx=10, pady=(0, 5))
 
-    editor = ScrolledText(win, width=40, height=12, fg="blue", bg="white", wrap=NONE, undo=True)
+    editor = ScrolledText(win, width=40, height=12, bg="#0d1117", fg="#d4d4d4", wrap=NONE, undo=True,
+                          font=('Consolas', 10), relief=FLAT, padx=6, pady=4,
+                          insertbackground="#ffffff", selectbackground="#264f78")
+    for tag, (color, style) in EXT_EDITOR_COLORS.items():
+        editor.tag_configure(tag, foreground=color, font=('Consolas', 10, style) if style else ('Consolas', 10))
+    editor.tag_configure('invalid', underline=True)
     editor.insert("1.0", contents)
     editor.pack(fill=BOTH, expand=True, padx=10)
     editor.focus_set()
+
+    def highlight(event=None):
+        """Colors each line: .in (blue) = (grey) .out (green), # comments (grey italic), bad lines (red)."""
+        for tag in list(EXT_EDITOR_COLORS) + ['invalid']:
+            editor.tag_remove(tag, "1.0", END)
+        lines = editor.get("1.0", 'end-1c').split("\n")
+        for n, line in enumerate(lines, 1):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("#"):
+                editor.tag_add('comment', f"{n}.0", f"{n}.end")
+                continue
+            m = re.fullmatch(r"(\s*)(\.[A-Za-z0-9_]+)(\s*)(=)(\s*)(\.[A-Za-z0-9_]+)\s*", line)
+            if not m:
+                editor.tag_add('bad', f"{n}.0", f"{n}.end")
+                editor.tag_add('invalid', f"{n}.0", f"{n}.end")
+                continue
+            for group, tag in ((2, 'inExt'), (4, 'equals'), (6, 'outExt')):
+                editor.tag_add(tag, f"{n}.{m.start(group)}", f"{n}.{m.end(group)}")
+
+    editor.bind("<KeyRelease>", highlight)
+    editor.bind("<<Paste>>", lambda e: editor.after(1, highlight))
+    highlight()
 
     status = Label(win, text="", fg="red", font=('Segoe UI', 9), anchor=W, justify=LEFT, wraplength=390)
     status.pack(fill=X, padx=10, pady=(5, 0))
@@ -118,6 +158,7 @@ def editExtConfig():
     def resetDefaults():
         editor.delete("1.0", END)
         editor.insert("1.0", DEFAULT_EXT_MAP)
+        highlight()
         status.config(text="Defaults restored. Click Save to keep them.", fg="grey35")
 
     def close():
@@ -377,7 +418,7 @@ root.title("LeeroyJenkins0G's Automatic Map Mover")
 root.geometry('940x600')
 root.minsize(940, 600)
 try:
-    root.iconbitmap(os.path.join(getattr(sys, '_MEIPASS', APP_DIR), 'amm.ico'))
+    root.iconbitmap(ICON_PATH)
 except Exception:
     pass
 
