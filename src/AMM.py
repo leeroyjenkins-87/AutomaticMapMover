@@ -9,15 +9,33 @@ from tkinter import filedialog
 from tkinter import ttk
 from tkinter.scrolledtext import ScrolledText
 
-# Keep cfg/ next to AMM.exe (or AMM.py), no matter where AMM was launched from
-APP_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, 'frozen', False) else __file__))
-os.chdir(APP_DIR)
+FROZEN = getattr(sys, 'frozen', False)
+APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
+RESOURCE_DIR = getattr(sys, '_MEIPASS', APP_DIR)   # bundled icons live here in the built app
+
+# Where cfg/ is kept: next to AMM.exe / the Linux AMM binary / AMM.py.
+# A macOS AMM.app can't safely write inside itself, so it uses ~/Library/Application Support/AMM.
+if FROZEN and sys.platform == 'darwin':
+    DATA_DIR = os.path.expanduser('~/Library/Application Support/AMM')
+else:
+    DATA_DIR = APP_DIR
+os.makedirs(DATA_DIR, exist_ok=True)
+os.chdir(DATA_DIR)
 if APP_DIR not in sys.path:
     sys.path.insert(0, APP_DIR)
 
 import AMMwatcher
 
-ICON_PATH = os.path.join(getattr(sys, '_MEIPASS', APP_DIR), 'amm.ico')
+def setIcon(window):
+    """AMM icon on any window: .ico on Windows, .png on Linux/macOS."""
+    try:
+        if sys.platform.startswith('win'):
+            window.iconbitmap(os.path.join(RESOURCE_DIR, 'amm.ico'))
+        else:
+            window._ammIcon = PhotoImage(file=os.path.join(RESOURCE_DIR, 'amm.png'))
+            window.iconphoto(True, window._ammIcon)
+    except Exception:
+        pass
 
 os.makedirs('cfg', exist_ok=True)
 configFile = AMMwatcher.configFile
@@ -78,10 +96,7 @@ def editExtConfig():
     win.title("Edit Extensions CFG")
     win.geometry('420x380')
     win.transient(root)
-    try:
-        win.iconbitmap(ICON_PATH)
-    except Exception:
-        pass
+    setIcon(win)
 
     Label(win, text="One mapping per line:  input extension = output extension",
           font=('Segoe UI Semibold', 9)).pack(anchor=W, padx=10, pady=(10, 0))
@@ -158,6 +173,7 @@ def editExtConfig():
 
     win.protocol("WM_DELETE_WINDOW", close)
     win.bind("<Control-s>", lambda e: save())
+    win.bind("<Command-s>", lambda e: save())   # macOS
     win.bind("<Escape>", lambda e: close())
 
 def getSourcePaths():
@@ -383,10 +399,7 @@ root = Tk()
 root.title("LeeroyJenkins0G's Automatic Map Mover")
 root.geometry('940x600')
 root.minsize(940, 600)
-try:
-    root.iconbitmap(ICON_PATH)
-except Exception:
-    pass
+setIcon(root)
 
 # VARIABLES FOR GUI
 src = Label(root, text="Source File(s):", font=('Segoe UI Semibold', 9))

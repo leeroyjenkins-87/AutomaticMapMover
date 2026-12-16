@@ -1,4 +1,4 @@
-name: Build AMM.exe
+name: Build AMM
 
 on:
   push:
@@ -12,7 +12,19 @@ permissions:
 
 jobs:
   build:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: AMM-Windows
+          - os: ubuntu-22.04        # older Ubuntu = works on more Linux distros
+            name: AMM-Linux
+          - os: macos-latest        # Apple Silicon (M1 and newer)
+            name: AMM-macOS-AppleSilicon
+          - os: macos-15-intel      # Intel Macs
+            name: AMM-macOS-Intel
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -21,37 +33,65 @@ jobs:
           python-version: '3.12'
 
       - name: Install dependencies
-        run: pip install pyinstaller websockets
+        run: pip install pyinstaller websockets pillow
 
-      - name: Build single-file AMM.exe
+      # Windows and Linux: one self-contained file. macOS: an AMM.app bundle.
+      - name: Build (Windows / Linux)
+        if: runner.os != 'macOS'
         working-directory: src
         run: >
-          pyinstaller AMM.py --onefile --windowed --name AMM
-          --icon "${{ github.workspace }}/src/amm.ico"
-          --add-data "${{ github.workspace }}/src/amm.ico;."
+          pyinstaller AMM.py --onefile --windowed --name AMM --icon amm.ico
+          --add-data "amm.ico:." --add-data "amm.png:."
           --collect-submodules websockets
-          --distpath ../dist --workpath ../build --specpath ../build
+          --distpath ../dist --workpath ../build
 
-      - name: Check the exe was built
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        working-directory: src
+        run: >
+          pyinstaller AMM.py --onedir --windowed --name AMM --icon amm.ico
+          --add-data "amm.ico:." --add-data "amm.png:."
+          --collect-submodules websockets
+          --osx-bundle-identifier com.leeroyjenkins.amm
+          --distpath ../dist --workpath ../build
+
+      - name: Package Windows
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          if (-not (Test-Path dist/AMM.exe)) { throw "AMM.exe was not built" }
-          Get-Item dist/AMM.exe | Select-Object Name, Length
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item dist/AMM.exe out/AMM-Windows.exe
+          Compress-Archive -Path dist/AMM.exe -DestinationPath out/AMM-Windows.zip
 
-      - name: Zip
-        shell: pwsh
-        run: Compress-Archive -Path dist/AMM.exe -DestinationPath AMM.zip
+      - name: Package Linux
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p out
+          chmod +x dist/AMM
+          tar -czf out/AMM-Linux.tar.gz -C dist AMM
+
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p out
+          ditto -c -k --keepParent dist/AMM.app "out/${{ matrix.name }}.zip"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: AMM
-          path: dist/AMM.exe
+          name: ${{ matrix.name }}
+          path: out/*
 
-      - name: Publish release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
         with:
-          files: |
-            dist/AMM.exe
-            AMM.zip
+          path: artifacts
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
           generate_release_notes: true
