@@ -6,6 +6,7 @@ import shutil
 import csv
 from tkinter import *
 from tkinter import filedialog
+from tkinter import ttk
 from tkinter.scrolledtext import ScrolledText
 
 os.makedirs('cfg', exist_ok=True)
@@ -52,6 +53,38 @@ def getSourcePaths():
     raw_text = srcFile.get("1.0", 'end-1c').strip()
     return [p.strip() for p in raw_text.replace("\n", ";").split(";") if p.strip() and "Select Source File" not in p]
 
+autoloadPaths = []
+
+def refreshAutoloadList(selected=None):
+    """Fills the AutoLoad dropdown with the current source files."""
+    global autoloadPaths
+    autoloadPaths = getSourcePaths()
+    names = [os.path.basename(p) for p in autoloadPaths]
+    # Show the full path when two sources share a file name
+    labels = [p if names.count(n) > 1 else n for p, n in zip(autoloadPaths, names)]
+    autoloadSelect['values'] = labels
+
+    if selected in autoloadPaths:
+        autoloadSelect.current(autoloadPaths.index(selected))
+    elif autoloadPaths:
+        autoloadSelect.current(0)
+    else:
+        autoloadSelect.set('')
+    updateAutoloadState()
+
+def selectedAutoloadPath():
+    idx = autoloadSelect.current()
+    if 0 <= idx < len(autoloadPaths):
+        return autoloadPaths[idx]
+    return autoloadPaths[0] if autoloadPaths else ''
+
+def updateAutoloadState():
+    running = str(runScript["state"]) == 'disabled'
+    if autoVar.get() == 'True' and autoloadPaths and not running:
+        autoloadSelect.config(state='readonly')
+    else:
+        autoloadSelect.config(state='disabled')
+
 def browseFiles():
     if runScript["state"] == 'disabled':
         stopThis()
@@ -77,6 +110,7 @@ def browseFiles():
         srcFile.tag_add("left", "1.0", "end")
         
         srcFile.config(state=DISABLED)
+        refreshAutoloadList(selectedAutoloadPath())
 
 def browseFolders():
     if runScript["state"] == 'disabled':
@@ -108,7 +142,8 @@ def createConfig():
         file_str, 
         destFile.cget("text"), 
         str("Output Extension: " + out_ext),
-        str("AutoLoad: " + autoVar.get())
+        str("AutoLoad: " + autoVar.get()),
+        str("AutoLoad File: " + selectedAutoloadPath())
     ]
     
     for temp in tempList:
@@ -129,21 +164,23 @@ def runThis():
     srcFile['bg'] = 'grey91'
     
     autoLoad.config(state=DISABLED)
+    autoloadSelect.config(state='disabled')
     stopScript.config(relief=RAISED, state=NORMAL)
   
     createConfig()
     
-    watcher_path = os.path.abspath('subprocess/AMMwatcher.exe')
-    if os.path.exists(watcher_path):
-        p = subprocess.Popen(watcher_path, shell=True)
+    # Running from source (python AMM.py) uses AMMwatcher.py; the built AMM.exe uses AMMwatcher.exe
+    watcher_exe = os.path.abspath('subprocess/AMMwatcher.exe')
+    watcher_py = os.path.abspath('subprocess/AMMwatcher.py')
+    frozen = getattr(sys, 'frozen', False)
+    if not frozen and os.path.exists(watcher_py):
+        p = subprocess.Popen([sys.executable, watcher_py])
+        root.setvar(name="runPID", value=p.pid)
+    elif os.path.exists(watcher_exe):
+        p = subprocess.Popen(watcher_exe, shell=True)
         root.setvar(name="runPID", value=p.pid)
     else:
-        py_watcher = os.path.abspath('AMMwatcher.py')
-        if os.path.exists(py_watcher):
-            p = subprocess.Popen([sys.executable, py_watcher], shell=True)
-            root.setvar(name="runPID", value=p.pid)
-        else:
-            print(f"Warning: Watcher not found.")
+        print("Warning: Watcher not found.")
 
 def stopThis():
     runScript.config(relief=RAISED, state=NORMAL)
@@ -155,6 +192,7 @@ def stopThis():
     
     autoLoad.config(state=NORMAL)
     stopScript.config(relief=SUNKEN, state=DISABLED)
+    updateAutoloadState()
     
     print('\nStopping Monitoring Processes...')
     pid = root.getvar(name="runPID")
@@ -171,7 +209,7 @@ initExtConfig()
 # CREATE ROOT WINDOW
 root = Tk()
 root.title("LeeroyJenkins0G's Automatic Map Mover")
-root.geometry('940x410')
+root.geometry('940x425')
 
 # VARIABLES FOR GUI
 src = Label(root, text="Source File(s):", font=('Segoe UI Semibold', 9))
@@ -193,13 +231,17 @@ destExplore = Button(root, text="Browse Folders", font=('Segoe UI Semibold', 9),
 editExt = Button(root, text="Edit Extensions CFG", font=('Segoe UI Semibold', 9), command=editExtConfig)
 
 autoVar = StringVar(root, value='False')
-autoLoad = Checkbutton(root, text='AutoLoad Map in Rocket League', font=('Segoe UI Semibold', 9), var=autoVar, onvalue='True', offvalue='False')
+autoFrame = Frame(root)
+autoLoad = Checkbutton(autoFrame, text='AutoLoad Map in Rocket League:', font=('Segoe UI Semibold', 9), var=autoVar, onvalue='True', offvalue='False', command=lambda: updateAutoloadState())
+autoloadSelect = ttk.Combobox(autoFrame, width=60, state='disabled')
 
 buttFrame = Frame(root)
 runScript =Button(buttFrame, text="Run", width=15, bg="lime green", font=('Segoe UI Semibold', 9), command=runThis)
 stopScript = Button(buttFrame, text="Stop", width=15, bg="red", font=('Segoe UI Semibold', 9), relief=SUNKEN, state=DISABLED, command=stopThis)
 
 runPID = StringVar(root, name="runPID")
+
+savedAutoload = None
 
 # CHECK IF CONFIG FILE EXISTS -> SET PRESETS
 if os.path.isfile(configFile):
@@ -221,6 +263,8 @@ if os.path.isfile(configFile):
             destFile.configure(text=line[1])
         if len(line) > 3 and line[3]:
             autoVar.set(line[3].replace("AutoLoad:", "").strip())
+        if len(line) > 4 and line[4].startswith("AutoLoad File:"):
+            savedAutoload = line[4].replace("AutoLoad File:", "", 1).strip()
     except Exception as e:
         print("Error reading config:", e)
 
@@ -236,7 +280,11 @@ destExplore.grid(column=2, row=4, padx=(5, 10))
 
 editExt.grid(column=1, row=5, sticky=W, padx=10, pady=20)
 
-autoLoad.grid(column=1, row=6, sticky=W, padx=(10, 10), pady=(0, 20))
+autoFrame.grid(column=1, row=6, sticky=W, padx=(10, 10), pady=(0, 20))
+autoLoad.pack(side=LEFT)
+autoloadSelect.pack(side=LEFT, padx=(5, 0))
+
+refreshAutoloadList(savedAutoload)
 
 buttFrame.grid(column=1, row=7, sticky=W, padx=10, pady=0)
 runScript.pack(side=LEFT)

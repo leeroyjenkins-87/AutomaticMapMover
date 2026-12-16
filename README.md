@@ -21,7 +21,7 @@ How to use: <br>
   • Select Desired "Source File" <br>
   • Select Desired "Destination Folder" <br>
   • (Optional) Click "Edit Extensions CFG" to change which output extension each input type gets (cfg/ExtMap.cfg, one `.in=.out` per line, e.g. `.udk=.upk`) <br>
-  • Select/Deselect "AutoLoad Map in Rocket League" (only works if rocket league is open) <br>
+  • Select/Deselect "AutoLoad Map in Rocket League" and pick which source file to load from the dropdown (needs Rocket League open with BakkesMod) <br>
   • Hit "Run" Button. <br>
   <br>
   <br>

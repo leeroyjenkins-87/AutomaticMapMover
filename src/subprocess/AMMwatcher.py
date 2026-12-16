@@ -2,104 +2,156 @@ import os
 import time
 import shutil
 
+import AMMrcon
+
 configFile = 'cfg/AMMconfig.csv'
+extConfigFile = 'cfg/ExtMap.cfg'
+
+
+def _value(lines, idx, label):
+    if len(lines) > idx and lines[idx].startswith(label):
+        return lines[idx][len(label):].strip()
+    return None
+
 
 def read_config():
+    """Returns dict: sources, dest, output_ext, autoload, autoload_file."""
+    cfg = {'sources': [], 'dest': '', 'output_ext': '.upk', 'autoload': False, 'autoload_file': ''}
     if not os.path.isfile(configFile):
-        return [], "", ".upk", False
-        
+        return cfg
+
     with open(configFile, 'r') as f:
         lines = [line.strip() for line in f.readlines()]
-    
-    sources_str = lines[0] if len(lines) > 0 else ""
-    dest_folder = lines[1] if len(lines) > 1 else ""
-    
-    output_ext = ".upk"
-    if len(lines) > 2 and "Output Extension:" in lines[2]:
-        output_ext = lines[2].replace("Output Extension:", "").strip()
-        
-    autoload = False
-    if len(lines) > 3 and "AutoLoad:" in lines[3]:
-        autoload = lines[3].replace("AutoLoad:", "").strip() == "True"
-        
-    source_paths = [s.strip() for s in sources_str.split(";") if s.strip()]
-    return source_paths, dest_folder, output_ext, autoload
 
-def get_next_numbered_path(dest_folder, base_name, output_ext):
-    """Generates backup path with a period and number after the extension (e.g., file.dll, file.dll.1, file.dll.2)."""
+    sources_str = lines[0] if len(lines) > 0 else ''
+    cfg['sources'] = [s.strip() for s in sources_str.split(';') if s.strip()]
+    cfg['dest'] = lines[1] if len(lines) > 1 else ''
+    cfg['output_ext'] = _value(lines, 2, 'Output Extension:') or '.upk'
+    cfg['autoload'] = _value(lines, 3, 'AutoLoad:') == 'True'
+    cfg['autoload_file'] = _value(lines, 4, 'AutoLoad File:') or ''
+    return cfg
+
+
+def read_ext_map():
+    mapping = {}
+    try:
+        with open(extConfigFile, 'r') as f:
+            for line in f:
+                line = line.strip()
+                if '=' in line and not line.startswith('#'):
+                    k, v = line.split('=', 1)
+                    mapping[k.strip().lower()] = v.strip()
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print('Error reading extension config:', e)
+    return mapping
+
+
+def dest_path_for(src, cfg, ext_map):
+    """Destination path for a source file, using ExtMap.cfg (falls back to Output Extension)."""
+    base_name, in_ext = os.path.splitext(os.path.basename(src))
+    out_ext = ext_map.get(in_ext.lower(), cfg['output_ext'])
+    return os.path.join(cfg['dest'], base_name + out_ext).replace('\\', '/')
+
+
+def autoload_target(cfg):
+    """The copied file that should be loaded into Rocket League, or None."""
+    src = cfg['autoload_file']
+    if not src and cfg['sources']:
+        src = cfg['sources'][0]
+    if not src:
+        return None
+    return dest_path_for(src, cfg, read_ext_map())
+
+
+def backup_existing(dest_path):
+    """Renames the current copy to the next free numbered backup (file.upk.1, file.upk.2, ...)."""
+    if not os.path.exists(dest_path):
+        return
     counter = 1
-    while True:
-        if counter == 1:
-            dest_filename = f"{base_name}{output_ext}"
-        else:
-            dest_filename = f"{base_name}{output_ext}.{counter}"
-            
-        dest_path = os.path.join(dest_folder, dest_filename)
-        if not os.path.exists(dest_path):
-            return dest_path
+    while os.path.exists(f'{dest_path}.{counter}'):
         counter += 1
+    backup = f'{dest_path}.{counter}'
+    shutil.move(dest_path, backup)
+    print(f'Created Backup: {os.path.basename(backup)}')
+
+
+def copy_source(src, dest_path):
+    """Copies src to dest_path, keeping the newest copy under the real name. Returns True if copied."""
+    if os.path.abspath(src) == os.path.abspath(dest_path):
+        print(f'Skipped {os.path.basename(src)}: source and destination are the same file.')
+        return False
+    try:
+        backup_existing(dest_path)
+        shutil.copyfile(src, dest_path)
+        print(f'Copied: {os.path.basename(src)} -> {dest_path}')
+        return True
+    except PermissionError:
+        print(f'Permission denied copying {os.path.basename(src)} (is the file in use?)')
+    except Exception as e:
+        print(f'Error copying {os.path.basename(src)}: {e}')
+    return False
+
+
+def is_autoload_source(src, cfg):
+    target = cfg['autoload_file'] or (cfg['sources'][0] if cfg['sources'] else '')
+    return bool(target) and os.path.normcase(os.path.abspath(src)) == os.path.normcase(os.path.abspath(target))
+
+
+def sync(src, cfg, ext_map):
+    if copy_source(src, dest_path_for(src, cfg, ext_map)) and cfg['autoload'] and is_autoload_source(src, cfg):
+        AMMrcon.loadMap(autoload_target(cfg))
+
 
 def watch():
-    print("AMMwatcher started with dynamic extension support...")
-    source_paths, dest_folder, output_ext, autoload = read_config()
-    
-    if not source_paths or not dest_folder:
-        print("Error: Source files or destination folder not configured properly.")
+    print('AMMwatcher started...')
+    cfg = read_config()
+
+    if not cfg['sources'] or not cfg['dest']:
+        print('Error: Source files or destination folder not configured properly.')
         return
 
-    os.makedirs(dest_folder, exist_ok=True)
-    
+    os.makedirs(cfg['dest'], exist_ok=True)
+    if cfg['autoload']:
+        print(f"AutoLoad: {os.path.basename(cfg['autoload_file'] or cfg['sources'][0])}")
+
     mod_times = {}
-    for src in source_paths:
+    ext_map = read_ext_map()
+    for src in cfg['sources']:
         if os.path.exists(src):
             mod_times[src] = os.path.getmtime(src)
+            sync(src, cfg, ext_map)
         else:
             mod_times[src] = 0
+            print(f'Source file not found: {src}')
 
-    for src in source_paths:
-        if os.path.exists(src):
-            filename = os.path.basename(src)
-            base_name, _ = os.path.splitext(filename)
-            
-            dest_path = get_next_numbered_path(dest_folder, base_name, output_ext)
-            
-            if os.path.abspath(src) == os.path.abspath(dest_path):
-                continue
+    print('\n#########################################################')
+    print('#               Monitoring For Changes...               #')
+    print('#########################################################\n')
 
-            shutil.copyfile(src, dest_path)
-            print(f"Initial sync: {filename} -> {os.path.basename(dest_path)}")
-
-    print("\nWatching for changes...")
-    
     while True:
         try:
-            current_sources, current_dest, current_ext, current_autoload = read_config()
-            if current_sources != source_paths or current_dest != dest_folder or current_ext != output_ext:
-                source_paths = current_sources
-                dest_folder = current_dest
-                output_ext = current_ext
-                os.makedirs(dest_folder, exist_ok=True)
+            new_cfg = read_config()
+            if new_cfg['sources'] and new_cfg['dest']:
+                if new_cfg['dest'] != cfg['dest']:
+                    os.makedirs(new_cfg['dest'], exist_ok=True)
+                cfg = new_cfg
+            ext_map = read_ext_map()
 
-            for src in source_paths:
+            for src in cfg['sources']:
                 if os.path.exists(src):
                     current_mtime = os.path.getmtime(src)
-                    if src not in mod_times or current_mtime != mod_times[src]:
+                    if current_mtime != mod_times.get(src):
                         mod_times[src] = current_mtime
-                        filename = os.path.basename(src)
-                        base_name, _ = os.path.splitext(filename)
-                        
-                        dest_path = get_next_numbered_path(dest_folder, base_name, output_ext)
-                        
-                        if os.path.abspath(src) == os.path.abspath(dest_path):
-                            continue
-                        
-                        shutil.copyfile(src, dest_path)
-                        print(f"[Updated Backup] Created {os.path.basename(dest_path)}")
-                
+                        print('File Changed.')
+                        sync(src, cfg, ext_map)
+
             time.sleep(1)
         except Exception as e:
-            print(f"Error during watch loop: {e}")
+            print(f'Error during watch loop: {e}')
             time.sleep(1)
 
-if __name__ == "__main__":
+
+if __name__ == '__main__':
     watch()
