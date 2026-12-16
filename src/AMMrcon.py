@@ -86,11 +86,11 @@ def loadMap(map_file, log=print):
 
 
 if __name__ == '__main__':
-    # Standalone: load the AutoLoad map from cfg/AMMconfig.csv once
+    # Standalone: load the AutoLoad map from cfg/SaveData.cfg once
     import AMMwatcher
     cfg = AMMwatcher.read_config()
     target = AMMwatcher.autoload_target(cfg)
     if target:
         loadMap(target)
     else:
-        print('No AutoLoad map selected in cfg/AMMconfig.csv')
+        print('No AutoLoad map selected in cfg/SaveData.cfg')

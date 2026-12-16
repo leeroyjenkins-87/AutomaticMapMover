@@ -5,31 +5,76 @@ import threading
 
 import AMMrcon
 
-configFile = 'cfg/AMMconfig.csv'
+configFile = 'cfg/SaveData.cfg'
+oldConfigFile = 'cfg/AMMconfig.csv'   # pre-v2.0 format, converted automatically
 extConfigFile = 'cfg/ExtMap.cfg'
 
 
-def _value(lines, idx, label):
-    if len(lines) > idx and lines[idx].startswith(label):
-        return lines[idx][len(label):].strip()
-    return None
+def empty_config():
+    return {'sources': [], 'dest': '', 'autoload': False, 'autoload_file': ''}
+
+
+def write_config(cfg):
+    """Saves settings to cfg/SaveData.cfg as Key=Value lines."""
+    os.makedirs(os.path.dirname(configFile), exist_ok=True)
+    lines = [
+        'Input_Files=' + ';'.join(cfg['sources']),
+        'Output_Folder=' + cfg['dest'],
+        'AutoLoad=' + ('True' if cfg['autoload'] else 'False'),
+        'AutoLoad_File=' + cfg['autoload_file'],
+    ]
+    with open(configFile, 'w') as f:
+        f.write('\n'.join(lines) + '\n')
+
+
+def _read_old_config():
+    """Reads the old line-based AMMconfig.csv."""
+    cfg = empty_config()
+    with open(oldConfigFile, 'r') as f:
+        lines = [line.strip() for line in f.readlines()]
+    if lines:
+        cfg['sources'] = [s.strip() for s in lines[0].split(';') if s.strip()]
+    if len(lines) > 1:
+        cfg['dest'] = lines[1]
+    for line in lines[2:]:
+        if line.startswith('AutoLoad File:'):
+            cfg['autoload_file'] = line[len('AutoLoad File:'):].strip()
+        elif line.startswith('AutoLoad:'):
+            cfg['autoload'] = line[len('AutoLoad:'):].strip() == 'True'
+    return cfg
+
+
+def migrate_old_config(log=print):
+    """Converts cfg/AMMconfig.csv to cfg/SaveData.cfg once, then removes the old file."""
+    if os.path.isfile(configFile) or not os.path.isfile(oldConfigFile):
+        return
+    try:
+        write_config(_read_old_config())
+        os.remove(oldConfigFile)
+        log('Converted cfg/AMMconfig.csv to cfg/SaveData.cfg')
+    except Exception as e:
+        log(f'Error converting AMMconfig.csv: {e}')
 
 
 def read_config():
-    """Returns dict: sources, dest, output_ext, autoload, autoload_file."""
-    cfg = {'sources': [], 'dest': '', 'output_ext': '.upk', 'autoload': False, 'autoload_file': ''}
+    """Returns dict: sources, dest, autoload, autoload_file."""
+    cfg = empty_config()
     if not os.path.isfile(configFile):
         return cfg
-
     with open(configFile, 'r') as f:
-        lines = [line.strip() for line in f.readlines()]
-
-    sources_str = lines[0] if len(lines) > 0 else ''
-    cfg['sources'] = [s.strip() for s in sources_str.split(';') if s.strip()]
-    cfg['dest'] = lines[1] if len(lines) > 1 else ''
-    cfg['output_ext'] = _value(lines, 2, 'Output Extension:') or '.upk'
-    cfg['autoload'] = _value(lines, 3, 'AutoLoad:') == 'True'
-    cfg['autoload_file'] = _value(lines, 4, 'AutoLoad File:') or ''
+        for line in f:
+            if '=' not in line or line.lstrip().startswith('#'):
+                continue
+            key, value = line.split('=', 1)
+            key, value = key.strip().lower(), value.strip()
+            if key == 'input_files':
+                cfg['sources'] = [s.strip() for s in value.split(';') if s.strip()]
+            elif key == 'output_folder':
+                cfg['dest'] = value
+            elif key == 'autoload':
+                cfg['autoload'] = value.lower() == 'true'
+            elif key == 'autoload_file':
+                cfg['autoload_file'] = value
     return cfg
 
 
@@ -50,9 +95,9 @@ def read_ext_map():
 
 
 def dest_path_for(src, cfg, ext_map):
-    """Destination path for a source file, using ExtMap.cfg (falls back to Output Extension)."""
+    """Destination path for a source file, using ExtMap.cfg (unmapped extensions stay the same)."""
     base_name, in_ext = os.path.splitext(os.path.basename(src))
-    out_ext = ext_map.get(in_ext.lower(), cfg['output_ext'])
+    out_ext = ext_map.get(in_ext.lower(), in_ext)
     return os.path.join(cfg['dest'], base_name + out_ext).replace('\\', '/')
 
 

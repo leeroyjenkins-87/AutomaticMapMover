@@ -20,7 +20,7 @@ import AMMwatcher
 ICON_PATH = os.path.join(getattr(sys, '_MEIPASS', APP_DIR), 'amm.ico')
 
 os.makedirs('cfg', exist_ok=True)
-configFile = 'cfg/AMMconfig.csv'
+configFile = AMMwatcher.configFile
 extConfigFile = 'cfg/ExtMap.cfg'
 
 def initExtConfig():
@@ -28,22 +28,6 @@ def initExtConfig():
     if not os.path.isfile(extConfigFile):
         with open(extConfigFile, 'w') as f:
             f.write(DEFAULT_EXT_MAP)
-
-def getMappedOutputExt(in_ext):
-    """Reads ExtMap.cfg and returns the corresponding output extension, defaulting to .upk"""
-    initExtConfig()
-    mapping = {}
-    try:
-        with open(extConfigFile, 'r') as f:
-            for line in f:
-                line = line.strip()
-                if "=" in line and not line.startswith("#"):
-                    k, v = line.split("=", 1)
-                    mapping[k.strip().lower()] = v.strip()
-    except Exception as e:
-        log(f"Error reading extension config: {e}")
-    
-    return mapping.get(in_ext.lower(), ".upk")
 
 # Extension editor colors (same dark theme as the log): tag -> (color, font style)
 EXT_EDITOR_COLORS = {
@@ -243,44 +227,26 @@ def browseFolders():
     if runScript["state"] == 'disabled':
         stopThis()
 
-    tempDest = destFile.cget("text")
-    if tempDest == "Select Destination Folder.." or not destDest:
-        initDir = "/"
-    else:
-        initDir = destDest
+    initDir = getDestFolder() or "/"
     
     foldername = filedialog.askdirectory(initialdir=initDir, title="Select a Folder")
     if foldername:
         destFile.configure(text=foldername)
 
+DEST_PLACEHOLDER = "Select Destination Folder.."
+
+def getDestFolder():
+    dest = destFile.cget("text")
+    return "" if dest == DEST_PLACEHOLDER else dest
+
 def createConfig():
-    path_list = getSourcePaths()
-    file_str = ";".join(path_list)
-
-    # Output extension comes from ExtMap.cfg, based on the first source file's extension
-    out_ext = ".upk"
-    if path_list:
-        in_ext = os.path.splitext(path_list[0])[1]
-        if in_ext:
-            out_ext = getMappedOutputExt(in_ext)
-
-    readTemp = ''
-    tempList = [
-        file_str, 
-        destFile.cget("text"), 
-        str("Output Extension: " + out_ext),
-        str("AutoLoad: " + autoVar.get()),
-        str("AutoLoad File: " + selectedAutoloadPath())
-    ]
-    
-    for temp in tempList:
-        readTemp += temp + "\n"
-
-    readTemp = readTemp.rstrip('\n')
-
-    os.makedirs(os.path.dirname(configFile), exist_ok=True)
-    with open(configFile, 'w') as f:
-        f.writelines(readTemp)
+    """Saves the current settings to cfg/SaveData.cfg."""
+    AMMwatcher.write_config({
+        'sources': getSourcePaths(),
+        'dest': getDestFolder(),
+        'autoload': autoVar.get() == 'True',
+        'autoload_file': selectedAutoloadPath(),
+    })
 
 # ---------- WATCHER (runs inside AMM on a background thread) ----------
 logQueue = queue.Queue()
@@ -436,7 +402,7 @@ srcFile.config(state=DISABLED)
 srcExplore = Button(root, text="Browse Files", font=('Segoe UI Semibold', 9), command=browseFiles)
 
 dest = Label(root, text="Destination Folder:", font=('Segoe UI Semibold', 9))
-destFile = Label(root, text="Select Destination Folder..", width=110, height=1, fg="blue", bg="white", anchor="w")
+destFile = Label(root, text=DEST_PLACEHOLDER, width=110, height=1, fg="blue", bg="white", anchor="w")
 destExplore = Button(root, text="Browse Folders", font=('Segoe UI Semibold', 9), command=browseFolders)
 
 editExt = Button(root, text="Edit Extensions CFG", font=('Segoe UI Semibold', 9), command=editExtConfig)
@@ -459,30 +425,22 @@ for _tag, (_color, _bold) in LOG_COLORS.items():
 
 savedAutoload = None
 
-# CHECK IF CONFIG FILE EXISTS -> SET PRESETS
-if os.path.isfile(configFile):
-    try:
-        with open(configFile, 'r') as f:
-            templine = f.read()
-
-        line = templine.split("\n")
-
-        if len(line) > 0 and line[0]:
-            srcFile.config(state=NORMAL)
-            srcFile.delete("1.0", END)
-            formatted_paths = line[0].replace(";", "\n")
-            srcFile.insert("1.0", formatted_paths)
-            srcFile.tag_add("left", "1.0", "end")
-            srcFile.config(state=DISABLED)
-            
-        if len(line) > 1 and line[1]:
-            destFile.configure(text=line[1])
-        if len(line) > 3 and line[3]:
-            autoVar.set(line[3].replace("AutoLoad:", "").strip())
-        if len(line) > 4 and line[4].startswith("AutoLoad File:"):
-            savedAutoload = line[4].replace("AutoLoad File:", "", 1).strip()
-    except Exception as e:
-        log(f"Error reading config: {e}")
+# LOAD SAVED SETTINGS (cfg/SaveData.cfg; an old AMMconfig.csv is converted first)
+AMMwatcher.migrate_old_config(log)
+try:
+    saved = AMMwatcher.read_config()
+    if saved['sources']:
+        srcFile.config(state=NORMAL)
+        srcFile.delete("1.0", END)
+        srcFile.insert("1.0", "\n".join(saved['sources']))
+        srcFile.tag_add("left", "1.0", "end")
+        srcFile.config(state=DISABLED)
+    if saved['dest']:
+        destFile.configure(text=saved['dest'])
+    autoVar.set('True' if saved['autoload'] else 'False')
+    savedAutoload = saved['autoload_file'] or None
+except Exception as e:
+    log(f"Error reading saved settings: {e}")
 
 # PLACE OBJECTS IN WINDOW
 src.grid(column=1, row=1, sticky=W, pady=(15, 0), padx=(10, 5))
