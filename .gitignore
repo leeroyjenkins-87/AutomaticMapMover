@@ -2,4 +2,6 @@ dist/
 build/
 __pycache__/
 *.spec
-src/cfg/AMMconfig.csv
+# Settings AMM creates when it runs
+src/cfg/
+cfg/
